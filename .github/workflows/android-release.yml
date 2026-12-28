@@ -5,7 +5,17 @@ on:
     branches:
       - main
       - master
+    paths:
+      - 'app/**'
+      - 'skylight-core/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/android-release.yml'
     tags:
+      - 'crescent-v*'
+      - 'Crescent-V*'
       - 'v*'
       - 'V*'
   workflow_dispatch:
@@ -44,6 +54,8 @@ jobs:
             RAW_VERSION="${INPUT_VERSION}"
           elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             RAW_VERSION="${GITHUB_REF#refs/tags/}"
+            RAW_VERSION="${RAW_VERSION#crescent-}"
+            RAW_VERSION="${RAW_VERSION#Crescent-}"
           else
             # Read versionName from app/build.gradle.kts (e.g. "1.0" -> "1.0.0")
             RAW_VERSION="$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
@@ -59,10 +71,12 @@ jobs:
             CLEAN="${CLEAN}.0"
           fi
 
-          TAG="V${CLEAN}"
-          APK_NAME="Crescent-${TAG}.apk"
+          VERSION_LABEL="V${CLEAN}"
+          TAG="Crescent-${VERSION_LABEL}"
+          APK_NAME="Crescent-${VERSION_LABEL}.apk"
 
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_label=${VERSION_LABEL}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "Resolved release tag: ${TAG}, APK filename: ${APK_NAME}"
 
@@ -156,7 +170,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Crescent ${{ steps.meta.outputs.tag }}
+          name: Crescent ${{ steps.meta.outputs.version_label }}
           files: dist/${{ steps.meta.outputs.apk_name }}
           generate_release_notes: true
           make_latest: true

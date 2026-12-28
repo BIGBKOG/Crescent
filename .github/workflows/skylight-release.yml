@@ -1,0 +1,175 @@
+name: Build & Release Skylight APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'skylight/**'
+      - 'skylight-core/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/skylight-release.yml'
+    tags:
+      - 'skylight-v*'
+      - 'Skylight-V*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0 -> Skylight-V1.0.0.apk)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: skylight-apk-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build Standalone Skylight APK & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version & APK name
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          RAW_VERSION=""
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && -n "${INPUT_VERSION}" ]]; then
+            RAW_VERSION="${INPUT_VERSION}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RAW_VERSION="${GITHUB_REF#refs/tags/}"
+            RAW_VERSION="${RAW_VERSION#skylight-}"
+            RAW_VERSION="${RAW_VERSION#Skylight-}"
+          else
+            # Read versionName from skylight/build.gradle.kts
+            RAW_VERSION="$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' skylight/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+            RAW_VERSION="${RAW_VERSION:-1.0.0}"
+          fi
+
+          # Strip any leading v/V and normalize X.Y -> X.Y.0
+          CLEAN="${RAW_VERSION#v}"
+          CLEAN="${CLEAN#V}"
+          if [[ "$CLEAN" =~ ^[0-9]+$ ]]; then
+            CLEAN="${CLEAN}.0.0"
+          elif [[ "$CLEAN" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            CLEAN="${CLEAN}.0"
+          fi
+
+          VERSION_LABEL="V${CLEAN}"
+          TAG="Skylight-${VERSION_LABEL}"
+          APK_NAME="Skylight-${VERSION_LABEL}.apk"
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_label=${VERSION_LABEL}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}, APK filename: ${APK_NAME}"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up newest stable Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 'current'
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses >/dev/null || true
+          elif [[ -n "${ANDROID_HOME:-}" && -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+
+      - name: Configure signing keystore
+        id: signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -n "${RELEASE_KEYSTORE_BASE64}" && -n "${STORE_PASSWORD}" && -n "${KEY_PASSWORD}" ]]; then
+            echo "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${RUNNER_TEMP}/release.jks"
+            echo "KEYSTORE_PATH=${RUNNER_TEMP}/release.jks" >> "$GITHUB_ENV"
+            echo "build_type=release" >> "$GITHUB_OUTPUT"
+            echo "Using release signing keystore from GitHub Secrets."
+          else
+            if [[ ! -f "debug.keystore" && -f "debug.keystore.base64" ]]; then
+              base64 --decode debug.keystore.base64 > debug.keystore
+              echo "Decoded debug.keystore from debug.keystore.base64."
+            elif [[ ! -f "debug.keystore" ]]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Generated debug.keystore for signing."
+            fi
+            echo "build_type=debug" >> "$GITHUB_OUTPUT"
+            echo "Release secrets not configured; building installable debug-signed APK."
+          fi
+
+      - name: Check Gradle version
+        run: gradle --version
+
+      - name: Build Standalone Skylight APK with newest Gradle
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ "${{ steps.signing.outputs.build_type }}" == "release" ]]; then
+            gradle :skylight:assembleRelease --stacktrace
+            SRC_APK="$(find skylight/build/outputs/apk/release -name '*.apk' | head -n1)"
+          else
+            gradle :skylight:assembleDebug --stacktrace
+            SRC_APK="$(find skylight/build/outputs/apk/debug -name '*.apk' | head -n1)"
+          fi
+
+          if [[ -z "${SRC_APK}" || ! -f "${SRC_APK}" ]]; then
+            echo "Error: Skylight APK output not found."
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "${SRC_APK}" "dist/${{ steps.meta.outputs.apk_name }}"
+          ls -lh "dist/${{ steps.meta.outputs.apk_name }}"
+
+      - name: Upload Skylight APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.apk_name }}
+          path: dist/${{ steps.meta.outputs.apk_name }}
+          if-no-files-found: error
+
+      - name: Publish Skylight GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Skylight ${{ steps.meta.outputs.version_label }}
+          files: dist/${{ steps.meta.outputs.apk_name }}
+          generate_release_notes: true
+          make_latest: false
+          target_commitish: ${{ github.sha }}

@@ -72,7 +72,12 @@ class MainActivity : ComponentActivity() {
             CrescentRoot(
                 viewModel = viewModel,
                 onOpenSkylight = {
-                    startActivity(Intent(this, SkylightActivity::class.java))
+                    val standaloneIntent = packageManager.getLaunchIntentForPackage("com.aistudio.skylight.wxapp")
+                    if (standaloneIntent != null) {
+                        startActivity(standaloneIntent)
+                    } else {
+                        startActivity(Intent(this, SkylightActivity::class.java))
+                    }
                 },
                 onRequestBindSystemWidget = ::beginSystemWidgetBind,
             )

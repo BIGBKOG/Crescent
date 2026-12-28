@@ -1,0 +1,1 @@
+# Standalone Skylight ProGuard rules

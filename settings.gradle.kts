@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Crescent"
 
-include(":app")
+include(":app", ":skylight-core", ":skylight")
