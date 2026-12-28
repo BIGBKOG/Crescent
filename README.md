@@ -9,8 +9,8 @@ This repository contains **Crescent**, a minimal liquid-glass Android home launc
 
 Prebuilt APKs are published automatically in [GitHub Releases](../../releases):
 
-- **`Crescent-V1.0.0.apk`** — Crescent Launcher (includes Skylight)
-- **`Skylight-V1.0.0.apk`** — Standalone Skylight Weather
+- **`Crescent.apk`** — Crescent Launcher (includes Skylight)
+- **`Skylight.apk`** — Standalone Skylight Weather
 
 ## Features
 
@@ -52,13 +52,3 @@ Two independent workflows build APKs with the latest stable Gradle and publish t
 - **Skylight:** `.github/workflows/skylight-release.yml` (tags: `Skylight-V*`, `skylight-v*`)
 
 Both workflows can also be triggered manually from the **Actions** tab with an optional version input.
-
-### Release Signing Secrets
-
-To produce release-signed APKs, add these secrets under **Settings → Secrets and variables → Actions**:
-
-- `RELEASE_KEYSTORE_BASE64` — Base64-encoded PKCS12 keystore (key alias: `upload`)
-- `STORE_PASSWORD` — Keystore password
-- `KEY_PASSWORD` — Key password
-
-If these secrets are not set, the workflows fall back to building installable debug-signed APKs.
