@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +39,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.launcher.CrescentWidgetHostManager
 import com.example.model.CrescentItemKeys
 import com.example.model.CrescentOverlay
@@ -191,10 +195,52 @@ private fun CrescentRoot(
     val context = LocalContext.current
     val activity = context as? Activity
 
+    val coroutineScope = rememberCoroutineScope()
+
     val homeRoleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
         viewModel.refreshSystemState()
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val json = viewModel.exportBackupJson()
+        coroutineScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } != null
+                }.getOrDefault(false)
+            }
+            viewModel.showToast(if (ok) "Saved homescreen backup" else "Couldn't save backup file")
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            val contentResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bytes = stream.readBytes()
+                        if (bytes.size > 2 * 1024 * 1024) {
+                            error("Backup file is too large")
+                        }
+                        bytes.toString(Charsets.UTF_8)
+                    } ?: error("Couldn't open selected file")
+                }
+            }
+            contentResult
+                .onSuccess { viewModel.restoreBackupFromJson(it) }
+                .onFailure { viewModel.showToast(it.message ?: "Couldn't read backup file") }
+        }
     }
 
     fun launchItemByKey(itemKey: String) {
@@ -314,15 +360,31 @@ private fun CrescentRoot(
                     },
                     onToggleFrosted = viewModel::setFrostedEnabled,
                     onBlurChange = viewModel::setGlassBlurDp,
+                    onCornerRadiusChange = viewModel::setGlassCornerDp,
+                    onWallpaperDimChange = viewModel::setWallpaperDim,
                     onToggleGyro = viewModel::setGyroPhysicsEnabled,
                     onToggleShowStockOs = viewModel::setShowStockOsShortcut,
                     onToggleTopClock = viewModel::setShowTopClock,
+                    onGridColumnsChange = viewModel::setGridColumns,
+                    onGridRowsChange = viewModel::setGridRows,
+                    onIconScaleChange = viewModel::setIconScale,
+                    onToggleHomeLabels = viewModel::setShowHomeLabels,
+                    onDockIconDpChange = viewModel::setDockIconDp,
+                    onToggleDockLabels = viewModel::setShowDockLabels,
+                    onDrawerIconDpChange = viewModel::setDrawerIconDp,
                     onEditDock = { viewModel.openOverlay(CrescentOverlay.EDIT_DOCK) },
                     onAddWidget = { viewModel.openOverlay(CrescentOverlay.ADD_WIDGET) },
                     onAddPage = {
                         viewModel.closeOverlay()
                         viewModel.addHomePage()
                     },
+                    onExportBackup = {
+                        exportBackupLauncher.launch("crescent-homescreen-backup.json")
+                    },
+                    onImportBackup = {
+                        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    onResetDefaults = viewModel::resetAppearanceAndGridDefaults,
                     onReplayTour = viewModel::replayTour,
                     onClose = viewModel::closeOverlay,
                 )

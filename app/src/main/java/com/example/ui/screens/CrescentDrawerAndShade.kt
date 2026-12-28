@@ -227,7 +227,7 @@ fun CrescentAppDrawerSheet(
                 )
 
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 84.dp),
+                    columns = GridCells.Adaptive(minSize = (s.drawerIconDp + 28f).dp),
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -270,7 +270,11 @@ fun CrescentAppDrawerSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Box(contentAlignment = Alignment.TopEnd) {
-                                CrescentItemIcon(item = item, size = 56.dp, cornerRadius = 16.dp)
+                                CrescentItemIcon(
+                                    item = item,
+                                    size = s.drawerIconDp.dp,
+                                    cornerRadius = (s.drawerIconDp * 0.28f).dp,
+                                )
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = editMode,
                                     enter = fadeIn(CrescentMotion.fadeSpec(160)) + scaleIn(initialScale = 0.3f, animationSpec = CrescentMotion.snappySpring()),

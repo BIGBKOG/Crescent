@@ -21,9 +21,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.0 -> Crescent-V1.0.0.apk)'
+        description: 'Release version (e.g. 1.1.0 -> Crescent-V1.1.0.apk)'
         required: false
-        default: ''
+        default: '1.1.0'
         type: string
 
 permissions:
@@ -57,9 +57,9 @@ jobs:
             RAW_VERSION="${RAW_VERSION#crescent-}"
             RAW_VERSION="${RAW_VERSION#Crescent-}"
           else
-            # Read versionName from app/build.gradle.kts (e.g. "1.0" -> "1.0.0")
+            # Read versionName from app/build.gradle.kts (e.g. "1.1.0")
             RAW_VERSION="$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-            RAW_VERSION="${RAW_VERSION:-1.0.0}"
+            RAW_VERSION="${RAW_VERSION:-1.1.0}"
           fi
 
           # Strip any leading v/V and normalize X.Y -> X.Y.0

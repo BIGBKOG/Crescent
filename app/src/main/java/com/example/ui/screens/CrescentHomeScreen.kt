@@ -215,8 +215,8 @@ fun CrescentHomeScreen(
             label = "wallpaper_overlay_scale",
         )
         val dimAlpha by animateFloatAsState(
-            targetValue = if (overlayOpen) 0.36f else 0f,
-            animationSpec = CrescentMotion.fadeSpec(260),
+            targetValue = if (overlayOpen) maxOf(s.wallpaperDim, 0.36f) else s.wallpaperDim,
+            animationSpec = CrescentMotion.fadeSpec(220),
             label = "wallpaper_dim_alpha",
         )
 
@@ -450,7 +450,7 @@ fun CrescentHomeScreen(
                                 Row {
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "5×${s.gridRows}",
+                                        text = "${s.gridColumns}×${s.gridRows}",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = SolarAmber,
                                             fontWeight = FontWeight.SemiBold,
@@ -461,7 +461,7 @@ fun CrescentHomeScreen(
                         }
                     } else {
                         Text(
-                            text = "Long-press home to edit · 5×${s.gridRows} grid · Swipe up for apps",
+                            text = "Long-press home to edit · ${s.gridColumns}×${s.gridRows} grid · Swipe up for apps",
                             style = MaterialTheme.typography.labelSmall.copy(color = OnSkyMuted),
                             textAlign = TextAlign.Center,
                             maxLines = 1,
@@ -471,13 +471,23 @@ fun CrescentHomeScreen(
                 }
 
                 // Customizable Frosted Bottom Bar
+                val dockCorner by animateDpAsState(
+                    targetValue = s.glassCornerDp.dp,
+                    animationSpec = CrescentMotion.dpSpring(),
+                    label = "dock_corner_radius",
+                )
+                val dockIconSize by animateDpAsState(
+                    targetValue = s.dockIconDp.dp,
+                    animationSpec = CrescentMotion.dpSpring(),
+                    label = "dock_icon_size",
+                )
                 LiquidGlassSurface(
                     frostedEnabled = s.frostedEnabled,
                     blurDp = s.glassBlurDp,
                     tiltX = state.tiltX,
                     tiltY = state.tiltY,
                     gyroEnabled = s.gyroPhysicsEnabled,
-                    cornerRadius = 26.dp,
+                    cornerRadius = dockCorner,
                     baseAlpha = 0.36f,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -525,13 +535,19 @@ fun CrescentHomeScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
-                                    CrescentItemIcon(item = item, size = 42.dp, cornerRadius = 13.dp)
-                                    Text(
-                                        text = item.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(color = OnSkySecondary),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    CrescentItemIcon(
+                                        item = item,
+                                        size = dockIconSize,
+                                        cornerRadius = (dockIconSize * 0.31f).coerceIn(10.dp, 18.dp),
                                     )
+                                    if (s.showDockLabels) {
+                                        Text(
+                                            text = item.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(color = OnSkySecondary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -906,12 +922,13 @@ private fun UnifiedHomeGrid(
     onItemLongPress: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cols = CrescentItemKeys.GRID_COLUMNS
+    val cols = state.settings.gridColumns
     val totalRows = state.settings.gridRows
     val density = LocalDensity.current
 
     val latestPage by rememberUpdatedState(page)
     val latestTotalRows by rememberUpdatedState(totalRows)
+    val latestCols by rememberUpdatedState(cols)
 
     var draggingAppSlot by remember { mutableIntStateOf(-1) }
     var draggingWidgetId by remember { mutableStateOf<String?>(null) }
@@ -929,13 +946,13 @@ private fun UnifiedHomeGrid(
     var previewSpanRows by remember { mutableIntStateOf(1) }
 
     val isDraggingAnything = draggingAppSlot >= 0 || draggingWidgetId != null || resizingWidgetId != null
-    val visibleWidgets = remember(page.widgets, totalRows) {
-        page.widgets.filter { it.row + it.spanRows <= totalRows }
+    val visibleWidgets = remember(page.widgets, totalRows, cols) {
+        page.widgets.filter { it.row + it.spanRows <= totalRows && it.col + it.spanCols <= cols }
     }
-    val visibleAppEntries = remember(page.appSlots, totalRows, state.settings.showStockOsShortcut) {
+    val visibleAppEntries = remember(page.appSlots, totalRows, cols, state.settings.showStockOsShortcut) {
         page.appSlots.entries.filter { (slot, itemKey) ->
-            val (_, r) = CrescentItemKeys.slotToColRow(slot)
-            r < totalRows && (itemKey != CrescentItemKeys.STOCK_OS || state.settings.showStockOsShortcut)
+            val (c, r) = CrescentItemKeys.slotToColRow(slot, cols)
+            c < cols && r < totalRows && (itemKey != CrescentItemKeys.STOCK_OS || state.settings.showStockOsShortcut)
         }
     }
 
@@ -946,7 +963,12 @@ private fun UnifiedHomeGrid(
         val cellHeightDp = maxHeight / totalRows
         val cellWidthPx = with(density) { cellWidthDp.toPx() }
         val cellHeightPx = with(density) { cellHeightDp.toPx() }
-        val iconSizeDp = (min(cellWidthDp, cellHeightDp) * 0.62f).coerceIn(36.dp, 48.dp)
+        val baseIconDp = (min(cellWidthDp, cellHeightDp) * 0.62f).coerceIn(32.dp, 54.dp)
+        val iconSizeDp by animateDpAsState(
+            targetValue = (baseIconDp * state.settings.iconScale).coerceIn(28.dp, min(cellWidthDp, cellHeightDp) * 0.84f),
+            animationSpec = CrescentMotion.dpSpring(),
+            label = "home_icon_scale",
+        )
 
         // Subtle empty hint on secondary blank pages
         if (visibleWidgets.isEmpty() && visibleAppEntries.isEmpty() && !isEditMode) {
@@ -955,7 +977,7 @@ private fun UnifiedHomeGrid(
                 modifier = Modifier.align(Alignment.Center),
             ) {
                 Text(
-                    text = if (pageIndex == 0) "5×$totalRows Grid Ready" else "Page ${pageIndex + 1}",
+                    text = if (pageIndex == 0) "${cols}×$totalRows Grid Ready" else "Page ${pageIndex + 1}",
                     style = MaterialTheme.typography.titleMedium.copy(
                         color = OnSkyPrimary.copy(alpha = 0.8f),
                         fontWeight = FontWeight.SemiBold,
@@ -995,6 +1017,7 @@ private fun UnifiedHomeGrid(
                 spanCols = previewSpanCols,
                 spanRows = previewSpanRows,
                 totalRows = totalRows,
+                totalCols = cols,
                 ignoreWidgetId = resizingWidgetId,
             )
             val hlColor = if (isValid) RainBlue else Color(0xFFFF6B6B)
@@ -1036,6 +1059,7 @@ private fun UnifiedHomeGrid(
                     spanCols = activeWidget.spanCols,
                     spanRows = activeWidget.spanRows,
                     totalRows = totalRows,
+                    totalCols = cols,
                     ignoreWidgetId = activeWidget.id,
                 )
             } else {
@@ -1097,6 +1121,7 @@ private fun UnifiedHomeGrid(
                                     spanCols = widget.spanCols,
                                     spanRows = widget.spanRows,
                                     totalRows = latestTotalRows,
+                                    totalCols = latestCols,
                                     ignoreWidgetId = widget.id,
                                 )
                             ) {
@@ -1112,7 +1137,7 @@ private fun UnifiedHomeGrid(
                             dragOffset += dragAmount
                             val originX = widget.col * cellWidthPx
                             val originY = widget.row * cellHeightPx
-                            val maxCol = (cols - widget.spanCols).coerceAtLeast(0)
+                            val maxCol = (latestCols - widget.spanCols).coerceAtLeast(0)
                             val maxRow = (latestTotalRows - widget.spanRows).coerceAtLeast(0)
                             hoverCol = ((originX + dragOffset.x) / cellWidthPx).roundToInt().coerceIn(0, maxCol)
                             hoverRow = ((originY + dragOffset.y) / cellHeightPx).roundToInt().coerceIn(0, maxRow)
@@ -1309,7 +1334,7 @@ private fun UnifiedHomeGrid(
         // Apps living inside the exact same 5×6 / 5×8 grid
         visibleAppEntries.forEach { (slot, itemKey) ->
             val item = resolveCrescentItem(itemKey, state.installedApps) ?: return@forEach
-            val (c, r) = CrescentItemKeys.slotToColRow(slot)
+            val (c, r) = CrescentItemKeys.slotToColRow(slot, cols)
             val isDragging = draggingAppSlot == slot
             val tx = if (isDragging) dragOffset.x else 0f
             val ty = if (isDragging) dragOffset.y else 0f
@@ -1363,8 +1388,8 @@ private fun UnifiedHomeGrid(
                                 val tRow = hoverRow
                                 if (dist < 24f) {
                                     onItemLongPress(itemKey)
-                                } else if (tCol in 0 until cols && tRow in 0 until latestTotalRows) {
-                                    val targetSlot = CrescentItemKeys.colRowToSlot(tCol, tRow)
+                                } else if (tCol in 0 until latestCols && tRow in 0 until latestTotalRows) {
+                                    val targetSlot = CrescentItemKeys.colRowToSlot(tCol, tRow, latestCols)
                                     if (targetSlot != slot && !latestPage.isCellOccupiedByWidget(tCol, tRow)) {
                                         onMoveAppSlot(slot, targetSlot)
                                     }
@@ -1379,7 +1404,7 @@ private fun UnifiedHomeGrid(
                                 dragOffset += dragAmount
                                 val curX = c * cellWidthPx + cellWidthPx / 2f + dragOffset.x
                                 val curY = r * cellHeightPx + cellHeightPx / 2f + dragOffset.y
-                                hoverCol = (curX / cellWidthPx).toInt().coerceIn(0, cols - 1)
+                                hoverCol = (curX / cellWidthPx).toInt().coerceIn(0, latestCols - 1)
                                 hoverRow = (curY / cellHeightPx).toInt().coerceIn(0, latestTotalRows - 1)
                             },
                         )
@@ -1424,16 +1449,18 @@ private fun UnifiedHomeGrid(
                             }
                         }
                     }
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = OnSkyPrimary,
-                            fontSize = 10.sp,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
+                    if (state.settings.showHomeLabels) {
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = OnSkyPrimary,
+                                fontSize = 10.sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
         }

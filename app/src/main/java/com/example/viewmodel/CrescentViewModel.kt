@@ -164,12 +164,85 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
         _state.update { it.copy(selectedActionItemKey = null) }
     }
 
-    // ---- Top Clock Toggle (5x6 <-> 5x8) ----
+    // ---- Top Clock & Dynamic Grid ----
 
     fun setShowTopClock(show: Boolean) {
-        _state.update { it.copy(settings = it.settings.copy(showTopClock = show)) }
-        viewModelScope.launch { prefsRepo.setShowTopClock(show) }
-        showToast(if (show) "Top clock shown (5×6 grid)" else "Top clock removed (5×8 grid unlocked)")
+        val current = _state.value.settings
+        val nextRows = if (show) {
+            if (current.gridRows == CrescentItemKeys.GRID_ROWS_NO_CLOCK) {
+                CrescentItemKeys.GRID_ROWS_WITH_CLOCK
+            } else {
+                current.gridRows
+            }
+        } else {
+            if (current.gridRows == CrescentItemKeys.GRID_ROWS_WITH_CLOCK) {
+                CrescentItemKeys.GRID_ROWS_NO_CLOCK
+            } else {
+                current.gridRows
+            }
+        }
+        _state.update { it.copy(settings = it.settings.copy(showTopClock = show, gridRows = nextRows)) }
+        viewModelScope.launch {
+            prefsRepo.setShowTopClock(show)
+            prefsRepo.setGridRows(nextRows)
+        }
+        showToast(if (show) "Top clock shown (${current.gridColumns}×$nextRows grid)" else "Top clock removed (${current.gridColumns}×$nextRows grid)")
+    }
+
+    fun setGridColumns(newColsRaw: Int) {
+        val newCols = newColsRaw.coerceIn(CrescentItemKeys.MIN_GRID_COLS, CrescentItemKeys.MAX_GRID_COLS)
+        val settings = _state.value.settings
+        val oldCols = settings.gridColumns
+        if (newCols == oldCols) return
+
+        val remappedPages = settings.pages.map { page ->
+            val clampedWidgets = page.widgets.map { w ->
+                val sc = w.spanCols.coerceIn(1, newCols)
+                val c = w.col.coerceIn(0, (newCols - sc).coerceAtLeast(0))
+                w.copy(col = c, spanCols = sc)
+            }
+            val occupied = mutableSetOf<Int>()
+            clampedWidgets.forEach { w ->
+                for (r in w.row until (w.row + w.spanRows)) {
+                    for (c in w.col until (w.col + w.spanCols)) {
+                        occupied.add(CrescentItemKeys.colRowToSlot(c, r, newCols))
+                    }
+                }
+            }
+            val newSlots = mutableMapOf<Int, String>()
+            page.appSlots.entries.sortedBy { it.key }.forEach { (oldSlot, key) ->
+                val (oc, or) = CrescentItemKeys.slotToColRow(oldSlot, oldCols)
+                val preferred = CrescentItemKeys.colRowToSlot(
+                    oc.coerceIn(0, newCols - 1),
+                    or.coerceIn(0, settings.gridRows - 1),
+                    newCols,
+                )
+                val chosen = if (preferred !in occupied && preferred !in newSlots) {
+                    preferred
+                } else {
+                    (0 until (newCols * settings.gridRows)).firstOrNull { it !in occupied && it !in newSlots }
+                }
+                if (chosen != null) newSlots[chosen] = key
+            }
+            page.copy(appSlots = newSlots, widgets = clampedWidgets)
+        }
+
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(gridColumns = newCols, pages = remappedPages),
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.setGridColumns(newCols)
+            prefsRepo.setPages(remappedPages)
+        }
+    }
+
+    fun setGridRows(newRowsRaw: Int) {
+        val newRows = newRowsRaw.coerceIn(CrescentItemKeys.MIN_GRID_ROWS, CrescentItemKeys.MAX_GRID_ROWS)
+        if (newRows == _state.value.settings.gridRows) return
+        _state.update { it.copy(settings = it.settings.copy(gridRows = newRows)) }
+        viewModelScope.launch { prefsRepo.setGridRows(newRows) }
     }
 
     // ---- Multi-page Home Screen CRUD ----
@@ -205,6 +278,7 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
     fun toggleHomeScreenItem(itemKey: String) {
         val pages = _state.value.settings.pages
         val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
         val existingPageIdx = pages.indexOfFirst { it.appSlots.values.contains(itemKey) }
         val label = resolveItemLabel(itemKey)
 
@@ -216,12 +290,12 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
             showToast("Removed $label from home screen")
         } else {
             val activeIdx = _state.value.activePageIndex.coerceIn(0, pages.lastIndex)
-            val targetPageIdx = findPageWithFreeSlot(pages, activeIdx, totalRows)
+            val targetPageIdx = findPageWithFreeSlot(pages, activeIdx, totalRows, totalCols)
             val updated = if (targetPageIdx != null) {
                 pages.mapIndexed { idx, page ->
                     if (idx != targetPageIdx) page
                     else {
-                        val freeSlot = page.findFirstFreeAppSlot(totalRows) ?: 0
+                        val freeSlot = page.findFirstFreeAppSlot(totalRows, totalCols) ?: 0
                         page.copy(appSlots = page.appSlots + (freeSlot to itemKey))
                     }
                 }
@@ -246,14 +320,15 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
     fun moveAppSlot(pageIndex: Int, fromSlot: Int, toSlot: Int) {
         if (fromSlot == toSlot) return
         val totalRows = _state.value.settings.gridRows
-        val limit = totalRows * CrescentItemKeys.GRID_COLUMNS
+        val totalCols = _state.value.settings.gridColumns
+        val limit = totalRows * totalCols
         if (toSlot !in 0 until limit) return
 
         val pages = _state.value.settings.pages
         val page = pages.getOrNull(pageIndex) ?: return
         val movingKey = page.appSlots[fromSlot] ?: return
 
-        val (targetCol, targetRow) = CrescentItemKeys.slotToColRow(toSlot)
+        val (targetCol, targetRow) = CrescentItemKeys.slotToColRow(toSlot, totalCols)
         if (page.isCellOccupiedByWidget(targetCol, targetRow)) {
             showToast("Move the widget out of that spot first")
             return
@@ -303,7 +378,7 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
             desiredIdx
         }
 
-        val freeSlot = stripped[targetIdx].findFirstFreeAppSlot(totalRows)
+        val freeSlot = stripped[targetIdx].findFirstFreeAppSlot(totalRows, _state.value.settings.gridColumns)
         if (freeSlot == null) {
             showToast("Page ${targetIdx + 1} is full")
             return
@@ -318,18 +393,21 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
     fun addWidgetToCurrentPage(type: CrescentWidgetType) {
         val pages = _state.value.settings.pages
         val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
         val activeIdx = _state.value.activePageIndex.coerceIn(0, pages.lastIndex)
         val curPage = pages[activeIdx]
+        val clampedCols = type.defaultSpanCols.coerceIn(1, totalCols)
+        val clampedRows = type.defaultSpanRows.coerceIn(1, totalRows)
 
-        val spot = curPage.findFirstFreeWidgetSpot(type.defaultSpanCols, type.defaultSpanRows, totalRows)
+        val spot = curPage.findFirstFreeWidgetSpot(clampedCols, clampedRows, totalRows, totalCols)
         if (spot != null) {
             val widget = HomeWidgetData(
                 id = "w_${UUID.randomUUID().toString().take(8)}",
                 type = type,
                 col = spot.first,
                 row = spot.second,
-                spanCols = type.defaultSpanCols,
-                spanRows = type.defaultSpanRows,
+                spanCols = clampedCols,
+                spanRows = clampedRows,
             )
             val updated = pages.mapIndexed { idx, page ->
                 if (idx == activeIdx) page.copy(widgets = page.widgets + widget) else page
@@ -362,11 +440,12 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
     fun moveWidgetToGrid(pageIndex: Int, widgetId: String, targetCol: Int, targetRow: Int) {
         val pages = _state.value.settings.pages
         val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
         val page = pages.getOrNull(pageIndex) ?: return
         val widget = page.widgets.firstOrNull { it.id == widgetId } ?: return
         if (widget.col == targetCol && widget.row == targetRow) return
 
-        if (!page.canPlaceWidget(targetCol, targetRow, widget.spanCols, widget.spanRows, totalRows, ignoreWidgetId = widgetId)) {
+        if (!page.canPlaceWidget(targetCol, targetRow, widget.spanCols, widget.spanRows, totalRows, totalCols, ignoreWidgetId = widgetId)) {
             showToast("Space occupied — pick an empty area")
             return
         }
@@ -385,12 +464,13 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
     fun commitSystemWidget(appWidgetId: Int, info: SystemWidgetProviderInfo) {
         val pages = _state.value.settings.pages
         val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
         val activeIdx = _state.value.activePageIndex.coerceIn(0, pages.lastIndex)
         val curPage = pages[activeIdx]
 
-        val clampedCols = info.spanCols.coerceIn(1, CrescentItemKeys.GRID_COLUMNS)
+        val clampedCols = info.spanCols.coerceIn(1, totalCols)
         val clampedRows = info.spanRows.coerceIn(1, totalRows)
-        val spot = curPage.findFirstFreeWidgetSpot(clampedCols, clampedRows, totalRows)
+        val spot = curPage.findFirstFreeWidgetSpot(clampedCols, clampedRows, totalRows, totalCols)
 
         val newWidget = HomeWidgetData(
             id = "sw_${appWidgetId}",
@@ -437,16 +517,17 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
     ) {
         val pages = _state.value.settings.pages
         val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
         val page = pages.getOrNull(pageIndex) ?: return
         val widget = page.widgets.firstOrNull { it.id == widgetId } ?: return
-        val spanC = newSpanCols.coerceIn(1, CrescentItemKeys.GRID_COLUMNS)
+        val spanC = newSpanCols.coerceIn(1, totalCols)
         val spanR = newSpanRows.coerceIn(1, totalRows)
-        val col = newCol.coerceIn(0, (CrescentItemKeys.GRID_COLUMNS - spanC).coerceAtLeast(0))
+        val col = newCol.coerceIn(0, (totalCols - spanC).coerceAtLeast(0))
         val row = newRow.coerceIn(0, (totalRows - spanR).coerceAtLeast(0))
 
         if (widget.col == col && widget.row == row && widget.spanCols == spanC && widget.spanRows == spanR) return
 
-        if (!page.canPlaceWidget(col, row, spanC, spanR, totalRows, ignoreWidgetId = widgetId)) {
+        if (!page.canPlaceWidget(col, row, spanC, spanR, totalRows, totalCols, ignoreWidgetId = widgetId)) {
             showToast("Space occupied — release over free cells")
             return
         }
@@ -492,7 +573,8 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
             targetIdx
         }
 
-        val spot = pages[finalTargetIdx].findFirstFreeWidgetSpot(widget.spanCols, widget.spanRows, totalRows)
+        val totalCols = _state.value.settings.gridColumns
+        val spot = pages[finalTargetIdx].findFirstFreeWidgetSpot(widget.spanCols, widget.spanRows, totalRows, totalCols)
         if (spot == null) {
             showToast("No empty space on page ${finalTargetIdx + 1}")
             return
@@ -522,9 +604,9 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setPages(updated) }
     }
 
-    private fun findPageWithFreeSlot(pages: List<HomePageData>, preferredIdx: Int, totalRows: Int): Int? {
-        if (pages[preferredIdx].findFirstFreeAppSlot(totalRows) != null) return preferredIdx
-        return pages.indexOfFirst { it.findFirstFreeAppSlot(totalRows) != null }.takeIf { it >= 0 }
+    private fun findPageWithFreeSlot(pages: List<HomePageData>, preferredIdx: Int, totalRows: Int, totalCols: Int): Int? {
+        if (pages[preferredIdx].findFirstFreeAppSlot(totalRows, totalCols) != null) return preferredIdx
+        return pages.indexOfFirst { it.findFirstFreeAppSlot(totalRows, totalCols) != null }.takeIf { it >= 0 }
     }
 
     // ---- Dock CRUD ----
@@ -628,18 +710,120 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setFrostedEnabled(enabled: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(frostedEnabled = enabled)) }
         viewModelScope.launch { prefsRepo.setFrostedEnabled(enabled) }
     }
 
     fun setGlassBlurDp(blurDp: Float) {
-        viewModelScope.launch { prefsRepo.setGlassBlurDp(blurDp) }
+        val clamped = blurDp.coerceIn(0f, 40f)
+        _state.update { it.copy(settings = it.settings.copy(glassBlurDp = clamped)) }
+        viewModelScope.launch { prefsRepo.setGlassBlurDp(clamped) }
+    }
+
+    fun setGlassCornerDp(cornerDp: Float) {
+        val clamped = cornerDp.coerceIn(12f, 36f)
+        _state.update { it.copy(settings = it.settings.copy(glassCornerDp = clamped)) }
+        viewModelScope.launch { prefsRepo.setGlassCornerDp(clamped) }
+    }
+
+    fun setWallpaperDim(dim: Float) {
+        val clamped = dim.coerceIn(0f, 0.6f)
+        _state.update { it.copy(settings = it.settings.copy(wallpaperDim = clamped)) }
+        viewModelScope.launch { prefsRepo.setWallpaperDim(clamped) }
+    }
+
+    fun setIconScale(scale: Float) {
+        val clamped = scale.coerceIn(0.75f, 1.25f)
+        _state.update { it.copy(settings = it.settings.copy(iconScale = clamped)) }
+        viewModelScope.launch { prefsRepo.setIconScale(clamped) }
+    }
+
+    fun setShowHomeLabels(show: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(showHomeLabels = show)) }
+        viewModelScope.launch { prefsRepo.setShowHomeLabels(show) }
+    }
+
+    fun setDockIconDp(dp: Float) {
+        val clamped = dp.coerceIn(32f, 52f)
+        _state.update { it.copy(settings = it.settings.copy(dockIconDp = clamped)) }
+        viewModelScope.launch { prefsRepo.setDockIconDp(clamped) }
+    }
+
+    fun setShowDockLabels(show: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(showDockLabels = show)) }
+        viewModelScope.launch { prefsRepo.setShowDockLabels(show) }
+    }
+
+    fun setDrawerIconDp(dp: Float) {
+        val clamped = dp.coerceIn(44f, 68f)
+        _state.update { it.copy(settings = it.settings.copy(drawerIconDp = clamped)) }
+        viewModelScope.launch { prefsRepo.setDrawerIconDp(clamped) }
+    }
+
+    fun resetAppearanceAndGridDefaults() {
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(
+                    frostedEnabled = true,
+                    glassBlurDp = 22f,
+                    glassCornerDp = 26f,
+                    wallpaperDim = 0f,
+                    showTopClock = true,
+                    gridColumns = CrescentItemKeys.GRID_COLUMNS,
+                    gridRows = CrescentItemKeys.GRID_ROWS_WITH_CLOCK,
+                    iconScale = 1.0f,
+                    showHomeLabels = true,
+                    dockIconDp = 42f,
+                    showDockLabels = true,
+                    drawerIconDp = 56f,
+                )
+            )
+        }
+        viewModelScope.launch { prefsRepo.resetAppearanceAndGridDefaults() }
+        showToast("Reset layout & look to defaults")
+    }
+
+    fun exportBackupJson(): String = prefsRepo.encodeBackupJson(_state.value.settings)
+
+    fun restoreBackupFromJson(rawJson: String) {
+        viewModelScope.launch {
+            val result = prefsRepo.restoreBackupJson(rawJson)
+            result.onSuccess { restored ->
+                // Clean up previously bound system widget IDs before replacing pages
+                _state.value.settings.pages.forEach { page ->
+                    page.widgets.forEach { w ->
+                        w.systemAppWidgetId?.let { widgetHostManager.deleteWidgetId(it) }
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        settings = restored.settings,
+                        activePageIndex = 0,
+                        isHomeEditMode = false,
+                        selectedActionItemKey = null,
+                    )
+                }
+                val pageCount = restored.settings.pages.size
+                val baseMsg = "Restored $pageCount ${if (pageCount == 1) "page" else "pages"} & settings"
+                if (restored.skippedSystemWidgets > 0) {
+                    val s = restored.skippedSystemWidgets
+                    showToast("$baseMsg ($s system ${if (s == 1) "widget" else "widgets"} skipped — re-add from Widgets)")
+                } else {
+                    showToast(baseMsg)
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "Couldn't read backup file")
+            }
+        }
     }
 
     fun setGyroPhysicsEnabled(enabled: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(gyroPhysicsEnabled = enabled)) }
         viewModelScope.launch { prefsRepo.setGyroPhysicsEnabled(enabled) }
     }
 
     fun setShowStockOsShortcut(show: Boolean) {
+        _state.update { it.copy(settings = it.settings.copy(showStockOsShortcut = show)) }
         viewModelScope.launch { prefsRepo.setShowStockOsShortcut(show) }
     }
 
