@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Crescent &amp; Skylight — Liquid-Glass Android Launcher &amp; Weather</title>
+  <meta
+    name="description"
+    content="Crescent is a minimal liquid-glass Android home launcher with customizable grids, frosted glass controls, widgets, and JSON backup. Skylight is a companion weather app powered by Open-Meteo — prepackaged in Crescent and also available standalone."
+  />
+  <meta name="theme-color" content="#050d1e" />
+  <link rel="icon" type="image/jpeg" href="assets/crescent-icon.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Ambient aurora wallpaper backdrop -->
+  <div class="ambient-bg" aria-hidden="true">
+    <img src="assets/crescent-wallpaper.jpg" alt="" class="ambient-wallpaper" />
+    <div class="ambient-scrim"></div>
+    <div class="ambient-orb orb-cyan"></div>
+    <div class="ambient-orb orb-blue"></div>
+    <div class="ambient-orb orb-violet"></div>
+  </div>
+
+  <!-- Navigation -->
+  <header class="site-header" id="top">
+    <nav class="nav-shell" aria-label="Primary navigation">
+      <a class="brand" href="#top">
+        <img src="assets/crescent-icon.jpg" alt="Crescent app icon" class="brand-icon" />
+        <span class="brand-name">Crescent <span class="brand-amp">&amp;</span> Skylight</span>
+      </a>
+
+      <button
+        class="nav-toggle"
+        type="button"
+        aria-label="Toggle navigation menu"
+        aria-expanded="false"
+        aria-controls="nav-links"
+      >
+        <span></span>
+        <span></span>
+        <span></span>
+      </button>
+
+      <div class="nav-links" id="nav-links">
+        <a href="#crescent">Crescent</a>
+        <a href="#widgets">Widgets</a>
+        <a href="#skylight">Skylight</a>
+        <a href="#pairing">How They Pair</a>
+        <a href="#download">Download</a>
+        <a class="btn btn-nav" href="#download" data-gh-link="releases">Releases</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero section">
+      <div class="container hero-grid">
+        <div class="hero-copy reveal">
+          <div class="badge-row">
+            <span class="pill-badge">
+              <span class="dot dot-cyan"></span>
+              Crescent v1.1.0
+            </span>
+            <span class="pill-badge pill-sky">
+              <span class="dot dot-sky"></span>
+              Skylight v1.0.0
+            </span>
+          </div>
+
+          <h1>
+            Glass you can feel.<br />
+            <span class="gradient-text">Weather at a glance.</span>
+          </h1>
+
+          <p class="hero-lead">
+            <strong>Crescent</strong> is a minimal liquid-glass Android home launcher with
+            customizable grids, frosted glass physics, real widgets, and portable
+            <code>.json</code> backups. <strong>Skylight</strong> is its clean Open-Meteo
+            weather app — built right into Crescent and also available as a standalone APK.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#download" data-gh-link="releases">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M5 21h14" />
+              </svg>
+              Get the APKs
+            </a>
+            <a class="btn btn-glass" href="#crescent">Explore Features</a>
+          </div>
+
+          <div class="hero-stats">
+            <div class="stat">
+              <strong>3–6 × 4–10</strong>
+              <span>Reflowing grid</span>
+            </div>
+            <div class="stat">
+              <strong>6 + System</strong>
+              <span>Built-in &amp; OS widgets</span>
+            </div>
+            <div class="stat">
+              <strong>10 Metrics</strong>
+              <span>Open-Meteo weather</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive Dual-App Phone Preview -->
+        <div class="hero-preview reveal">
+          <div class="preview-switcher" role="tablist" aria-label="Switch app preview">
+            <button
+              class="switch-btn is-active"
+              role="tab"
+              aria-selected="true"
+              aria-controls="phone-crescent"
+              data-preview="crescent"
+              type="button"
+            >
+              <img src="assets/crescent-icon.jpg" alt="" />
+              Crescent
+            </button>
+            <button
+              class="switch-btn"
+              role="tab"
+              aria-selected="false"
+              aria-controls="phone-skylight"
+              data-preview="skylight"
+              type="button"
+            >
+              <img src="assets/skylight-icon.jpg" alt="" />
+              Skylight
+            </button>
+          </div>
+
+          <div class="phone-frame" id="phone-frame">
+            <div class="phone-notch" aria-hidden="true"></div>
+            <div class="phone-screen">
+              <!-- Crescent Preview -->
+              <div class="phone-view is-active" id="phone-crescent" role="tabpanel">
+                <div class="phone-wallpaper"></div>
+                <div class="phone-dim-layer" id="preview-dim-layer"></div>
+                <div class="phone-sheen" aria-hidden="true"></div>
+
+                <div class="crescent-ui">
+                  <div class="status-bar">
+                    <span>9:41</span>
+                    <span class="pulse-pill" title="Pulse Pill">
+                      <span class="pulse-dot"></span>
+                      92% · Ready
+                    </span>
+                    <span class="status-icons">Wi-Fi</span>
+                  </div>
+
+                  <div class="phone-clock" id="preview-top-clock">
+                    <div class="clock-time" id="preview-clock-time">9:41</div>
+                    <div class="clock-date" id="preview-clock-date">Mon, Dec 28</div>
+                  </div>
+
+                  <div class="phone-widget-card glass-surface">
+                    <div class="widget-mini-head">
+                      <span>Quick Note</span>
+                      <span class="widget-pill">3×2</span>
+                    </div>
+                    <p>Pack charger, check Skylight forecast, export home backup.</p>
+                  </div>
+
+                  <div class="phone-app-grid" id="preview-app-grid" aria-label="Interactive grid preview">
+                    <!-- Populated by script.js -->
+                  </div>
+
+                  <div class="page-dots" aria-hidden="true">
+                    <span class="is-active"></span>
+                    <span></span>
+                    <span></span>
+                  </div>
+
+                  <div class="phone-dock glass-surface">
+                    <div class="dock-item">
+                      <span class="dock-icon di-apps"></span>
+                      <span class="dock-label">Apps</span>
+                    </div>
+                    <div class="dock-item">
+                      <span class="dock-icon di-shade"></span>
+                      <span class="dock-label">Shade</span>
+                    </div>
+                    <div class="dock-item">
+                      <span class="dock-icon di-settings"></span>
+                      <span class="dock-label">Settings</span>
+                    </div>
+                    <div class="dock-item">
+                      <span class="dock-icon di-os"></span>
+                      <span class="dock-label">OS</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Skylight Preview -->
+              <div class="phone-view phone-skylight" id="phone-skylight" role="tabpanel" hidden>
+                <div class="sky-ui">
+                  <div class="status-bar">
+                    <span>9:41</span>
+                    <span class="sky-preview-tag">UI Preview</span>
+                    <span>5G</span>
+                  </div>
+
+                  <div class="sky-city">
+                    <h2>Seattle</h2>
+                    <p>Partly Cloudy · H:58° L:44°</p>
+                  </div>
+
+                  <div class="sky-hero-temp">52°</div>
+
+                  <div class="sky-card">
+                    <div class="sky-card-title">Hourly Forecast</div>
+                    <div class="sky-hours">
+                      <div><span>Now</span><strong>52°</strong></div>
+                      <div><span>10a</span><strong>54°</strong></div>
+                      <div><span>11a</span><strong>56°</strong></div>
+                      <div><span>12p</span><strong>58°</strong></div>
+                      <div><span>1p</span><strong>57°</strong></div>
+                    </div>
+                  </div>
+
+                  <div class="sky-card">
+                    <div class="sky-card-title">10-Day Forecast</div>
+                    <div class="sky-day-row">
+                      <span>Today</span>
+                      <span class="sky-bar"><i style="--s:20%;--w:55%"></i></span>
+                      <span>44° / 58°</span>
+                    </div>
+                    <div class="sky-day-row">
+                      <span>Tue</span>
+                      <span class="sky-bar"><i style="--s:10%;--w:60%"></i></span>
+                      <span>41° / 56°</span>
+                    </div>
+                    <div class="sky-day-row">
+                      <span>Wed</span>
+                      <span class="sky-bar"><i style="--s:28%;--w:52%"></i></span>
+                      <span>46° / 59°</span>
+                    </div>
+                  </div>
+
+                  <div class="sky-mini-grid">
+                    <div class="sky-tile"><span>Air Quality</span><strong>24 Good</strong></div>
+                    <div class="sky-tile"><span>UV Index</span><strong>2 Low</strong></div>
+                    <div class="sky-tile"><span>Wind</span><strong>8 mph NW</strong></div>
+                    <div class="sky-tile"><span>Humidity</span><strong>68%</strong></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p class="preview-caption">
+            Interactive UI preview · Move cursor over the frame for tilt physics
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Crescent Launcher Showcase -->
+    <section class="section" id="crescent">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="eyebrow">
+            <img src="assets/crescent-icon.jpg" alt="" class="eyebrow-icon" />
+            Crescent Launcher · v1.1.0
+          </div>
+          <h2>Built for calm, fluid customization</h2>
+          <p>
+            Every sheet, icon, dock, and overlay moves with spring physics and customizable
+            liquid glass — organized cleanly into four settings tabs.
+          </p>
+        </div>
+
+        <!-- 4-tab Settings Showcase + Live Playground -->
+        <div class="crescent-layout">
+          <div class="glass-panel tabs-panel reveal">
+            <div class="settings-tabs" role="tablist" aria-label="Crescent settings tabs">
+              <button class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-tab="grid">
+                Grid
+              </button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="glass">
+                Glass
+              </button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="dock">
+                Dock
+              </button>
+              <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="system">
+                System
+              </button>
+            </div>
+
+            <div class="tab-body">
+              <div class="tab-pane is-active" data-pane="grid" role="tabpanel">
+                <h3>Adaptive Home Grid</h3>
+                <p>
+                  Resize your layout from a minimal <strong>3×4</strong> canvas up to a spacious
+                  <strong>6×10</strong> grid. Apps reflow safely when columns change, and turning
+                  off the top clock expands the default 5×6 grid to 5×8.
+                </p>
+                <ul class="feature-list">
+                  <li><strong>Grid Columns (3–6)</strong> &amp; <strong>Rows (4–10)</strong> with live mini preview</li>
+                  <li><strong>Icon Scale (0.75×–1.25×)</strong> for tight or airy density</li>
+                  <li>Toggle <strong>Home Screen Labels</strong> and the <strong>Top Clock Header</strong></li>
+                  <li>Up to <strong>8 home pages</strong> with drag-and-drop placement</li>
+                </ul>
+              </div>
+
+              <div class="tab-pane" data-pane="glass" role="tabpanel" hidden>
+                <h3>Tactile Liquid Glass</h3>
+                <p>
+                  Tune how translucent and responsive Crescent feels over your wallpaper. Soft
+                  specular sheen reacts smoothly when gyroscope tilt physics are enabled.
+                </p>
+                <ul class="feature-list">
+                  <li><strong>Frosted Glass</strong> master toggle</li>
+                  <li><strong>Blur Intensity (0–40 dp)</strong> &amp; <strong>Corner Radius (12–36 dp)</strong></li>
+                  <li><strong>Wallpaper Dim (0–60%)</strong> for legibility on bright photos</li>
+                  <li><strong>Gyroscope Tilt Physics</strong> &amp; spring animations everywhere</li>
+                </ul>
+              </div>
+
+              <div class="tab-pane" data-pane="dock" role="tabpanel" hidden>
+                <h3>Bottom Bar &amp; App Drawer</h3>
+                <p>
+                  Keep your essential shortcuts within thumb reach in a frosted bottom dock
+                  supporting up to <strong>5 items</strong>, paired with a searchable App Drawer.
+                </p>
+                <ul class="feature-list">
+                  <li><strong>Dock Icon Size (32–52 dp)</strong> with optional labels</li>
+                  <li><strong>App Drawer Icon Size (44–68 dp)</strong></li>
+                  <li>Quick access to <strong>Apps, Quick Shade, Settings, Stock OS</strong>, or pinned apps</li>
+                  <li><strong>Pulse Pill</strong> for at-a-glance status &amp; controls</li>
+                </ul>
+              </div>
+
+              <div class="tab-pane" data-pane="system" role="tabpanel" hidden>
+                <h3>Portable <code>.json</code> Backup &amp; System Tools</h3>
+                <p>
+                  Switching phones? Export your entire Crescent layout as
+                  <code>crescent-homescreen-backup.json</code> using Android's zero-permission
+                  file picker — then upload it on your new device.
+                </p>
+                <ul class="feature-list">
+                  <li><strong>Download &amp; Upload Backup (.json)</strong> — pages, apps, built-in widgets, dock, notes &amp; settings</li>
+                  <li>Skips device-bound Android system widget IDs cleanly with a clear notice</li>
+                  <li>Toggle <strong>Stock OS Shortcut</strong>, set default launcher, replay tour, or reset defaults</li>
+                  <li>No storage permissions requested or required</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive Playground Controls -->
+          <div class="glass-panel playground-panel reveal">
+            <div class="playground-head">
+              <h3>Try the live controls</h3>
+              <span class="mini-hint">Updates phone preview</span>
+            </div>
+
+            <div class="control-group">
+              <div class="control-label">
+                <label for="ctrl-cols">Grid Columns</label>
+                <span id="val-cols">5</span>
+              </div>
+              <input id="ctrl-cols" type="range" min="3" max="6" value="5" />
+            </div>
+
+            <div class="control-group">
+              <div class="control-label">
+                <label for="ctrl-rows">Grid Rows</label>
+                <span id="val-rows">4</span>
+              </div>
+              <input id="ctrl-rows" type="range" min="2" max="5" value="4" />
+            </div>
+
+            <div class="control-group">
+              <div class="control-label">
+                <label for="ctrl-blur">Glass Blur</label>
+                <span id="val-blur">18 dp</span>
+              </div>
+              <input id="ctrl-blur" type="range" min="0" max="36" value="18" />
+            </div>
+
+            <div class="control-group">
+              <div class="control-label">
+                <label for="ctrl-radius">Corner Radius</label>
+                <span id="val-radius">22 dp</span>
+              </div>
+              <input id="ctrl-radius" type="range" min="10" max="32" value="22" />
+            </div>
+
+            <div class="control-group">
+              <div class="control-label">
+                <label for="ctrl-dim">Wallpaper Dim</label>
+                <span id="val-dim">15%</span>
+              </div>
+              <input id="ctrl-dim" type="range" min="0" max="60" value="15" />
+            </div>
+
+            <div class="toggle-row">
+              <label class="toggle-chip">
+                <input type="checkbox" id="ctrl-clock" checked />
+                <span>Top Clock</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="ctrl-labels" checked />
+                <span>App Labels</span>
+              </label>
+            </div>
+
+            <button class="btn btn-subtle" type="button" id="ctrl-reset">Reset Preview</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Widgets Section -->
+    <section class="section" id="widgets">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="eyebrow">Home Screen Canvas</div>
+          <h2>Six built-in widgets plus real Android widgets</h2>
+          <p>
+            Place Crescent's frosted widgets anywhere on the grid, or pin real Android system
+            widgets from installed apps with <strong>4-corner drag-to-resize</strong>.
+          </p>
+        </div>
+
+        <div class="widget-grid">
+          <article class="glass-card reveal">
+            <div class="wcard-top">
+              <span class="wcard-icon">🕒</span>
+              <span class="widget-pill">5×1</span>
+            </div>
+            <h3>Digital Clock</h3>
+            <p>Clean frosted clock and date banner that blends seamlessly with your wallpaper.</p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="wcard-top">
+              <span class="wcard-icon">🕰️</span>
+              <span class="widget-pill">2×2</span>
+            </div>
+            <h3>Analog Clock</h3>
+            <p>Minimalist translucent dial with smoothly moving hands inside a compact square.</p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="wcard-top">
+              <span class="wcard-icon">🔋</span>
+              <span class="widget-pill">3×1</span>
+            </div>
+            <h3>Battery Meter</h3>
+            <p>Live charge percentage and glowing progress bar with charging status indicator.</p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="wcard-top">
+              <span class="wcard-icon">🔎</span>
+              <span class="widget-pill">5×1</span>
+            </div>
+            <h3>Quick Search</h3>
+            <p>Tap right from your home screen to jump straight into App Drawer search.</p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="wcard-top">
+              <span class="wcard-icon">📝</span>
+              <span class="widget-pill">3×2</span>
+            </div>
+            <h3>Quick Note</h3>
+            <p>Pin a persistent note directly in the grid — saved automatically and included in backups.</p>
+          </article>
+
+          <article class="glass-card reveal">
+            <div class="wcard-top">
+              <span class="wcard-icon">🎛️</span>
+              <span class="widget-pill">5×1</span>
+            </div>
+            <h3>Quick Actions</h3>
+            <p>One-tap shortcuts for Torch, Wi-Fi, Quick Shade, and Crescent Settings.</p>
+          </article>
+        </div>
+
+        <div class="system-widget-banner glass-panel reveal">
+          <div>
+            <h3>Real Android System Widgets</h3>
+            <p>
+              Browse and search installed app widgets inside the Widget Picker, drop them onto any
+              free grid space, drag to reposition, and resize from any corner with overlap protection.
+            </p>
+          </div>
+          <div class="banner-chips">
+            <span class="pill-badge">Searchable Picker</span>
+            <span class="pill-badge">4-Corner Resize</span>
+            <span class="pill-badge">Overlap Protection</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Skylight Weather Section -->
+    <section class="section skylight-section" id="skylight">
+      <div class="container">
+        <div class="skylight-shell reveal">
+          <div class="skylight-head">
+            <div class="eyebrow eyebrow-sky">
+              <img src="assets/skylight-icon.jpg" alt="" class="eyebrow-icon" />
+              Skylight Weather · v1.0.0
+            </div>
+            <h2>Clear skies, deep detail, zero API key</h2>
+            <p>
+              Powered by <strong>Open-Meteo</strong>'s free public APIs (for non-commercial fair
+              use), Skylight delivers current conditions, hourly trends, a 10-day forecast, and
+              interactive metric detail sheets — with optional location access and saved cities.
+            </p>
+          </div>
+
+          <div class="skylight-grid">
+            <div class="sky-feature-card">
+              <h3>Forecasts You Can Tap</h3>
+              <p>
+                Tap any hour card or any day in the 10-day forecast to open a full breakdown sheet
+                with 6 interactive chart views.
+              </p>
+              <div class="chip-cloud">
+                <span>Temperature</span>
+                <span>Precipitation</span>
+                <span>UV Index</span>
+                <span>Wind</span>
+                <span>Humidity</span>
+                <span>Pressure</span>
+              </div>
+            </div>
+
+            <div class="sky-feature-card">
+              <h3>Saved Cities &amp; Units</h3>
+              <p>
+                Search cities worldwide, pin your favorites, optionally follow your current
+                location, and switch units instantly between <strong>°F / °C</strong> and
+                <strong>mph / km/h</strong>.
+              </p>
+              <div class="chip-cloud">
+                <span>City Search</span>
+                <span>Saved Locations</span>
+                <span>Optional GPS</span>
+                <span>°F / °C · mph / km/h</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive 10 Metrics Explorer -->
+          <div class="metrics-explorer">
+            <div class="metrics-header">
+              <h3>10 Detailed Metric Sheets</h3>
+              <span class="metrics-note">Tap a metric to inspect what it tracks</span>
+            </div>
+
+            <div class="metric-chips" role="tablist" aria-label="Skylight weather metrics">
+              <button class="metric-btn is-active" type="button" role="tab" aria-selected="true" data-metric="aqi">Air Quality</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="uv">UV Index</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="sun">Sunrise &amp; Sunset</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="wind">Wind</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="precip">Precipitation</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="feels">Feels Like</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="humidity">Humidity</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="visibility">Visibility</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="pressure">Pressure</button>
+              <button class="metric-btn" type="button" role="tab" aria-selected="false" data-metric="moon">Moon Phase</button>
+            </div>
+
+            <div class="metric-detail" id="metric-detail" role="tabpanel">
+              <strong id="metric-title">Air Quality</strong>
+              <p id="metric-desc">
+                Displays US AQI score, category, tailored advice, and live pollutant breakdowns
+                including PM2.5, PM10, Ozone (O₃), NO₂, SO₂, and CO.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- How They Pair -->
+    <section class="section" id="pairing">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="eyebrow">Modular Architecture</div>
+          <h2>Prepackaged together. Free to run apart.</h2>
+          <p>
+            Both apps share a single <code>:skylight-core</code> library so you never have to
+            choose between convenience and independence.
+          </p>
+        </div>
+
+        <div class="pair-grid">
+          <article class="glass-panel pair-card reveal">
+            <img src="assets/crescent-icon.jpg" alt="Crescent app icon" class="pair-icon" />
+            <h3>Crescent Only</h3>
+            <p>
+              Install Crescent Launcher and Skylight is already waiting inside your App Drawer —
+              powered directly by <code>:skylight-core</code>.
+            </p>
+            <code class="pkg-tag">com.aistudio.prismhome.vqkznt</code>
+          </article>
+
+          <article class="glass-panel pair-card reveal">
+            <img src="assets/skylight-icon.jpg" alt="Skylight app icon" class="pair-icon" />
+            <h3>Skylight Standalone</h3>
+            <p>
+              Prefer your current launcher? Install the standalone Skylight APK on its own with
+              zero dependency on Crescent.
+            </p>
+            <code class="pkg-tag">com.aistudio.skylight.wxapp</code>
+          </article>
+
+          <article class="glass-panel pair-card reveal pair-highlight">
+            <div class="pair-combo">
+              <img src="assets/crescent-icon.jpg" alt="" />
+              <span>+</span>
+              <img src="assets/skylight-icon.jpg" alt="" />
+            </div>
+            <h3>Both Installed</h3>
+            <p>
+              When Crescent detects the standalone Skylight app on your device, it automatically
+              launches the standalone version for seamless updates.
+            </p>
+            <code class="pkg-tag">:skylight-core shared engine</code>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Build -->
+    <section class="section" id="download">
+      <div class="container">
+        <div class="section-head reveal">
+          <div class="eyebrow">Releases &amp; Source</div>
+          <h2>Download or build it yourself</h2>
+          <p>
+            GitHub Actions automatically builds both APKs with the latest stable Gradle and
+            publishes them to GitHub Releases.
+          </p>
+        </div>
+
+        <div class="download-grid">
+          <div class="glass-panel dl-card reveal">
+            <div class="dl-head">
+              <img src="assets/crescent-icon.jpg" alt="Crescent icon" />
+              <div>
+                <h3>Crescent Launcher</h3>
+                <span>v1.1.0 · Includes Skylight</span>
+              </div>
+            </div>
+            <p>Full liquid-glass home launcher, widgets, Quick Shade, Pulse Pill, and JSON backup.</p>
+            <div class="dl-actions">
+              <a class="btn btn-primary" href="https://github.com" data-gh-link="releases">Download from Releases</a>
+            </div>
+          </div>
+
+          <div class="glass-panel dl-card reveal">
+            <div class="dl-head">
+              <img src="assets/skylight-icon.jpg" alt="Skylight icon" />
+              <div>
+                <h3>Skylight Weather</h3>
+                <span>v1.0.0 · Standalone APK</span>
+              </div>
+            </div>
+            <p>Lightweight Open-Meteo weather app with 10-day forecast and 10 interactive metrics.</p>
+            <div class="dl-actions">
+              <a class="btn btn-glass" href="https://github.com" data-gh-link="releases">Download from Releases</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-panel code-panel reveal">
+          <div class="code-panel-head">
+            <span>Build Locally · JDK 21 &amp; Android SDK (compileSdk 37)</span>
+            <button class="copy-btn" type="button" data-copy-target="build-cmd">Copy</button>
+          </div>
+          <pre id="build-cmd"><code># Build Crescent Launcher APK
+./gradlew :app:assembleDebug
+
+# Build standalone Skylight APK
+./gradlew :skylight:assembleDebug</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/crescent-icon.jpg" alt="" />
+        <span><strong>Crescent &amp; Skylight</strong> · Weather data by Open-Meteo</span>
+      </div>
+      <div class="footer-links">
+        <a href="#top">Top</a>
+        <a href="#download" data-gh-link="releases">Releases</a>
+        <a href="#download" data-gh-link="repo">Repository</a>
+        <a href="#download" data-gh-link="actions">Actions</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
