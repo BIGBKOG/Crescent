@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Crescent</string>
+    <string name="skylight_app_name">Skylight</string>
+    <string name="search_cities_hint">Town, ST or city (e.g. Austin, TX)</string>
+    <string name="hourly_forecast">Hourly Forecast</string>
+    <string name="ten_day_forecast">10-Day Forecast</string>
+    <string name="today">Today</string>
+    <string name="tomorrow">Tomorrow</string>
+    <string name="air_quality">Air Quality</string>
+    <string name="uv_index">UV Index</string>
+    <string name="sunrise_sunset">Sunrise &amp; Sunset</string>
+    <string name="wind">Wind</string>
+    <string name="precipitation">Precipitation</string>
+    <string name="feels_like">Feels Like</string>
+    <string name="humidity">Humidity</string>
+    <string name="visibility">Visibility</string>
+    <string name="pressure">Pressure</string>
+    <string name="moon_phase">Moon Phase</string>
+    <string name="use_current_location">Use Current Location</string>
+    <string name="refresh">Refresh</string>
+    <string name="no_cities_found">No matching cities found</string>
+    <string name="crescent_pulse_pill">Pulse Pill</string>
+    <string name="crescent_app_drawer">App Drawer</string>
+    <string name="crescent_quick_shade">Quick Shade</string>
+    <string name="crescent_settings">Crescent Settings</string>
+    <string name="crescent_stock_os">Stock OS</string>
+    <string name="crescent_gyro_warning">May reduce performance or battery life on weaker phones.</string>
+    <string name="crescent_set_default_launcher">Set as Default Home Launcher</string>
+    <string name="crescent_power_menu_note">Android restricts apps from shutting down the device directly. Use system options below.</string>
+</resources>

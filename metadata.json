@@ -1,0 +1,6 @@
+{
+  "name": "Crescent",
+  "description": "Liquid-glass Android home launcher bundling the Skylight weather app inside a single private package.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
