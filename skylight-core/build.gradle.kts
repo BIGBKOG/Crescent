@@ -37,6 +37,7 @@ dependencies {
   api(libs.androidx.lifecycle.runtime.compose)
   api(libs.androidx.lifecycle.runtime.ktx)
   api(libs.androidx.lifecycle.viewmodel.compose)
+  api(libs.androidx.work.runtime.ktx)
   api(libs.converter.moshi)
   api(libs.kotlinx.coroutines.android)
   api(libs.kotlinx.coroutines.core)

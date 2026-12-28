@@ -47,6 +47,42 @@ enum class DayChartMetric(val label: String) {
     PRESSURE("Pressure"),
 }
 
+enum class SevereAlertCategory(val label: String) {
+    STORMS("Storms"),
+    HEAVY_PRECIP("Heavy Rain / Snow"),
+    HIGH_WIND("High Wind"),
+    EXTREME_TEMP("Extreme Temp"),
+    AIR_QUALITY("Air Quality"),
+    HIGH_UV("High UV"),
+}
+
+enum class SevereAlertSeverity(val rank: Int, val label: String) {
+    ADVISORY(1, "Advisory"),
+    WARNING(2, "Warning"),
+    EXTREME(3, "Extreme"),
+}
+
+@Immutable
+data class SevereWeatherAlert(
+    val cityId: String,
+    val cityName: String,
+    val category: SevereAlertCategory,
+    val severity: SevereAlertSeverity,
+    val title: String,
+    val message: String,
+    val signature: String,
+    val detectedAtMillis: Long,
+)
+
+@Immutable
+data class WeatherAlertSettings(
+    val enabled: Boolean = true,
+    val mutedCityIds: Set<String> = emptySet(),
+    val enabledCategories: Set<SevereAlertCategory> = SevereAlertCategory.entries.toSet(),
+    val lastCheckedMillis: Long = 0L,
+    val lastAlertCount: Int = 0,
+)
+
 @Immutable
 data class SavedCity(
     val id: String,
@@ -188,6 +224,10 @@ data class WeatherUiState(
     val selectedDayIndex: Int? = null,
     val selectedDayMetric: DayChartMetric = DayChartMetric.TEMPERATURE,
     val selectedMetricDetail: WeatherMetricType? = null,
+    val alertSettings: WeatherAlertSettings = WeatherAlertSettings(),
+    val isAlertsSheetOpen: Boolean = false,
+    val hasNotificationPermission: Boolean = false,
+    val activeCityAlerts: Map<String, List<SevereWeatherAlert>> = emptyMap(),
     val toastMessage: String? = null,
 ) {
     val activeCity: SavedCity?

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,10 +56,12 @@ import com.example.model.SkyMood
 import com.example.model.TempUnit
 import com.example.model.WeatherUiState
 import com.example.model.formatTemp
+import com.example.ui.components.skyGradientColors
 import com.example.ui.theme.OnSkyMuted
 import com.example.ui.theme.OnSkyPrimary
 import com.example.ui.theme.OnSkySecondary
 import com.example.ui.theme.RainBlue
+import com.example.ui.theme.ThermalOrange
 
 @Composable
 fun CitiesSearchSheet(
@@ -74,10 +77,23 @@ fun CitiesSearchSheet(
 ) {
     BackHandler { onClose() }
 
+    val activeBundle = state.activeBundle
+    val backdropColors = skyGradientColors(
+        skyMood = activeBundle?.skyMood ?: SkyMood.CLEAR_NIGHT,
+        precipMm = activeBundle?.currentPrecipMm ?: 0.0,
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF060E1F))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        backdropColors.first.copy(alpha = 0.88f),
+                        Color(0xFF060E1F).copy(alpha = 0.94f),
+                    )
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter,
@@ -248,6 +264,7 @@ fun CitiesSearchSheet(
                             city = city,
                             bundle = state.cityWeatherMap[city.id],
                             tempUnit = state.tempUnit,
+                            alertCount = state.activeCityAlerts[city.id]?.size ?: 0,
                             canDelete = state.savedCities.size > 1,
                             onSelect = {
                                 onSelectCityIndex(idx)
@@ -267,17 +284,16 @@ private fun SavedCityCard(
     city: SavedCity,
     bundle: CityWeatherBundle?,
     tempUnit: TempUnit,
+    alertCount: Int,
     canDelete: Boolean,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val gradientColors = when (bundle?.skyMood) {
-        SkyMood.CLEAR_DAY -> listOf(Color(0xFF1A5FC4), Color(0xFF478EE8))
-        SkyMood.CLEAR_NIGHT, SkyMood.PARTLY_CLOUDY_NIGHT -> listOf(Color(0xFF0A1429), Color(0xFF192E59))
-        SkyMood.RAIN, SkyMood.THUNDERSTORM -> listOf(Color(0xFF1B2B45), Color(0xFF344B6E))
-        SkyMood.SNOW -> listOf(Color(0xFF345175), Color(0xFF5D7FA6))
-        else -> listOf(Color(0xFF28558F), Color(0xFF4E7CB3))
-    }
+    val palette = skyGradientColors(
+        skyMood = bundle?.skyMood ?: SkyMood.PARTLY_CLOUDY_DAY,
+        precipMm = bundle?.currentPrecipMm ?: 0.0,
+    )
+    val gradientColors = listOf(palette.first, palette.second)
     val today = bundle?.dailyTenDays?.firstOrNull()
 
     Row(
@@ -315,7 +331,17 @@ private fun SavedCityCard(
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (alertCount > 0) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "$alertCount active severe weather alert",
+                            tint = ThermalOrange,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
                 val stateAbbrev = if (LocationQueryParser.isUnitedStates(city.country)) {
                     LocationQueryParser.stateAbbrevFor(city.adminRegion)

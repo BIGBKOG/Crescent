@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,8 +29,11 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +44,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +60,8 @@ import androidx.compose.ui.unit.sp
 import com.example.model.CityWeatherBundle
 import com.example.model.DailyForecast
 import com.example.model.DayChartMetric
+import com.example.model.SevereAlertSeverity
+import com.example.model.SevereWeatherAlert
 import com.example.model.SkyMood
 import com.example.model.SpeedUnit
 import com.example.model.TempUnit
@@ -69,7 +78,11 @@ import com.example.ui.theme.OnSkyMuted
 import com.example.ui.theme.OnSkyPrimary
 import com.example.ui.theme.OnSkySecondary
 import com.example.ui.theme.RainBlue
+import com.example.ui.theme.SolarAmber
+import com.example.ui.theme.ThermalCoral
 import com.example.ui.theme.ThermalCyan
+import com.example.ui.theme.ThermalOrange
+import kotlin.math.abs
 
 @Composable
 fun WeatherHomeScreen(
@@ -77,17 +90,40 @@ fun WeatherHomeScreen(
     onSelectCityIndex: (Int) -> Unit,
     onRefresh: () -> Unit,
     onOpenCities: () -> Unit,
+    onOpenAlerts: () -> Unit,
     onToggleUnit: () -> Unit,
     onDayClick: (Int, DayChartMetric) -> Unit,
     onMetricClick: (WeatherMetricType) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeMood = state.activeBundle?.skyMood ?: SkyMood.CLEAR_DAY
+    val activeBundle = state.activeBundle
+    val activeMood = activeBundle?.skyMood ?: SkyMood.CLEAR_DAY
     val pageCount = state.savedCities.size.coerceAtLeast(1)
     val pagerState = rememberPagerState(
         initialPage = state.activeCityIndex.coerceIn(0, pageCount - 1),
         pageCount = { pageCount },
     )
+
+    // Smoothly blend sky colors live as the user swipes between saved cities
+    val swipeSecondaryMood by remember {
+        derivedStateOf {
+            val offset = pagerState.currentPageOffsetFraction
+            if (abs(offset) < 0.01f) {
+                null
+            } else {
+                val neighborIdx = if (offset > 0f) pagerState.currentPage + 1 else pagerState.currentPage - 1
+                val neighborCity = state.savedCities.getOrNull(neighborIdx)
+                neighborCity?.let { state.cityWeatherMap[it.id]?.skyMood }
+            }
+        }
+    }
+    val swipeBlend by remember {
+        derivedStateOf { abs(pagerState.currentPageOffsetFraction).coerceIn(0f, 1f) }
+    }
+    val currentPageBundle = remember(pagerState.currentPage, state.savedCities, state.cityWeatherMap) {
+        state.savedCities.getOrNull(pagerState.currentPage)?.let { state.cityWeatherMap[it.id] } ?: activeBundle
+    }
+    val displayMood = currentPageBundle?.skyMood ?: activeMood
 
     LaunchedEffect(state.activeCityIndex, pageCount) {
         val target = state.activeCityIndex.coerceIn(0, pageCount - 1)
@@ -104,7 +140,15 @@ fun WeatherHomeScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         // Dynamic animated sky background driven by active city's real conditions
-        AnimatedSkyBackdrop(skyMood = activeMood)
+        AnimatedSkyBackdrop(
+            skyMood = displayMood,
+            secondaryMood = swipeSecondaryMood,
+            blendFraction = swipeBlend,
+            windKmh = currentPageBundle?.windKmh ?: 8.0,
+            precipMm = currentPageBundle?.currentPrecipMm ?: 0.0,
+            weatherCode = currentPageBundle?.weatherCode ?: 0,
+            cloudCoverPercent = currentPageBundle?.cloudCoverPercent ?: 0,
+        )
 
         Column(
             modifier = Modifier
@@ -120,15 +164,18 @@ fun WeatherHomeScreen(
             ) { page ->
                 val city = state.savedCities.getOrNull(page)
                 val bundle = city?.let { state.cityWeatherMap[it.id] }
+                val cityAlerts = city?.let { state.activeCityAlerts[it.id] }.orEmpty()
                 CityWeatherPage(
                     cityName = city?.name ?: "Weather",
                     isCurrentLocation = city?.isCurrentLocation == true,
                     bundle = bundle,
+                    activeAlerts = cityAlerts,
                     isLoading = state.isLoading || (bundle == null && state.isRefreshing),
                     errorMessage = state.errorMessage,
                     tempUnit = state.tempUnit,
                     speedUnit = state.speedUnit,
                     onRetry = onRefresh,
+                    onOpenAlerts = onOpenAlerts,
                     onDayClick = onDayClick,
                     onMetricClick = onMetricClick,
                 )
@@ -201,15 +248,39 @@ fun WeatherHomeScreen(
                     }
                 }
 
-                IconButton(
-                    onClick = onOpenCities,
-                    modifier = Modifier.testTag("open_cities_list_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        contentDescription = "Manage cities",
-                        tint = OnSkyPrimary,
-                    )
+                val hasAnyAlert = state.activeCityAlerts.isNotEmpty()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenAlerts,
+                        modifier = Modifier.testTag("home_alerts_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (hasAnyAlert) Icons.Rounded.NotificationsActive else Icons.Rounded.Notifications,
+                                contentDescription = "Severe weather alerts",
+                                tint = if (hasAnyAlert) ThermalOrange else OnSkyPrimary,
+                            )
+                            if (hasAnyAlert) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(ThermalCoral)
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenCities,
+                        modifier = Modifier.testTag("open_cities_list_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = "Manage cities",
+                            tint = OnSkyPrimary,
+                        )
+                    }
                 }
             }
         }
@@ -221,11 +292,13 @@ private fun CityWeatherPage(
     cityName: String,
     isCurrentLocation: Boolean,
     bundle: CityWeatherBundle?,
+    activeAlerts: List<SevereWeatherAlert>,
     isLoading: Boolean,
     errorMessage: String?,
     tempUnit: TempUnit,
     speedUnit: SpeedUnit,
     onRetry: () -> Unit,
+    onOpenAlerts: () -> Unit,
     onDayClick: (Int, DayChartMetric) -> Unit,
     onMetricClick: (WeatherMetricType) -> Unit,
 ) {
@@ -279,7 +352,62 @@ private fun CityWeatherPage(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val topAlert = activeAlerts.firstOrNull()
+            if (topAlert != null) {
+                val accent = when (topAlert.severity) {
+                    SevereAlertSeverity.EXTREME -> ThermalCoral
+                    SevereAlertSeverity.WARNING -> ThermalOrange
+                    SevereAlertSeverity.ADVISORY -> SolarAmber
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(accent.copy(alpha = 0.22f))
+                        .border(0.9.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenAlerts)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("home_active_alert_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = topAlert.severity.label,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = topAlert.title,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                color = OnSkyPrimary,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (activeAlerts.size > 1) {
+                                "${activeAlerts.size} active alerts · Tap for details"
+                            } else {
+                                topAlert.message
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(color = OnSkySecondary),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = OnSkySecondary,
+                    )
+                }
+            }
 
             // Hero City & Current Temperature (Apple Weather proportions)
             Row(

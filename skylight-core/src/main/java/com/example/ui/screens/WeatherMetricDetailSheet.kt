@@ -89,7 +89,7 @@ fun WeatherMetricDetailSheet(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF071124).copy(alpha = 0.84f))
+            .background(Color(0xFF071124).copy(alpha = 0.54f))
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -101,7 +101,7 @@ fun WeatherMetricDetailSheet(
                 .fillMaxSize()
                 .testTag("weather_metric_detail_sheet"),
             cornerRadius = 32.dp,
-            containerColor = Color(0xFF10203C).copy(alpha = 0.92f),
+            containerColor = Color(0xFF10203C).copy(alpha = 0.80f),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(

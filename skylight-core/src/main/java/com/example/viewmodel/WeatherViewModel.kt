@@ -10,10 +10,16 @@ import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.alerts.SevereWeatherEvaluator
+import com.example.alerts.SevereWeatherNotifier
+import com.example.alerts.SevereWeatherScheduler
 import com.example.data.WeatherPreferencesRepository
 import com.example.data.WeatherRepository
+import com.example.model.CityWeatherBundle
 import com.example.model.DayChartMetric
 import com.example.model.SavedCity
+import com.example.model.SevereAlertCategory
+import com.example.model.SevereWeatherAlert
 import com.example.model.SpeedUnit
 import com.example.model.TempUnit
 import com.example.model.WeatherMetricType
@@ -51,16 +57,20 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val prefs = prefsRepo.prefsFlow.first()
             val hasLoc = checkCoarseLocationPermission()
+            val hasNotif = SevereWeatherNotifier.hasNotificationPermission(getApplication())
             _state.update {
                 it.copy(
                     savedCities = prefs.savedCities,
                     activeCityIndex = prefs.activeCityIndex,
                     tempUnit = prefs.tempUnit,
                     speedUnit = prefs.speedUnit,
+                    alertSettings = prefs.alertSettings,
                     hasLocationPermission = hasLoc,
+                    hasNotificationPermission = hasNotif,
                     isLoading = true,
                 )
             }
+            SevereWeatherScheduler.syncSchedule(getApplication(), prefs.alertSettings.enabled)
             if (hasLoc) {
                 refreshCurrentDeviceLocationCity(silent = true)
             }
@@ -183,6 +193,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     },
                 )
             }
+            evaluateAndDispatchAlerts(newMap, dispatchNotifications = anySuccess)
         }
     }
 
@@ -190,13 +201,15 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             runCatching { weatherRepo.fetchCityWeather(city) }
                 .onSuccess { bundle ->
+                    val updatedMap = _state.value.cityWeatherMap + (city.id to bundle)
                     _state.update { current ->
                         current.copy(
-                            cityWeatherMap = current.cityWeatherMap + (city.id to bundle),
+                            cityWeatherMap = updatedMap,
                             isLoading = false,
                             errorMessage = null,
                         )
                     }
+                    evaluateAndDispatchAlerts(updatedMap, dispatchNotifications = true)
                 }
                 .onFailure {
                     _state.update { it.copy(isLoading = false) }
@@ -338,6 +351,172 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
     fun closeMetricDetail() {
         _state.update { it.copy(selectedMetricDetail = null) }
+    }
+
+    // ---- Severe Weather Alert Notifications ----
+
+    fun refreshNotificationPermission() {
+        val granted = SevereWeatherNotifier.hasNotificationPermission(getApplication())
+        _state.update { it.copy(hasNotificationPermission = granted) }
+        SevereWeatherScheduler.syncSchedule(getApplication(), _state.value.alertSettings.enabled && granted)
+    }
+
+    fun onNotificationPermissionResult(granted: Boolean) {
+        _state.update { it.copy(hasNotificationPermission = granted) }
+        if (granted) {
+            SevereWeatherScheduler.syncSchedule(getApplication(), _state.value.alertSettings.enabled)
+            if (_state.value.alertSettings.enabled) {
+                evaluateAndDispatchAlerts(_state.value.cityWeatherMap, dispatchNotifications = true)
+            }
+            showToast("Severe weather alerts enabled")
+        } else {
+            showToast("Notifications denied — enable in system settings for alerts")
+        }
+    }
+
+    fun openAlertsSheet(open: Boolean) {
+        if (open) {
+            refreshNotificationPermission()
+        }
+        _state.update {
+            it.copy(
+                isAlertsSheetOpen = open,
+                selectedDayIndex = if (open) null else it.selectedDayIndex,
+                selectedMetricDetail = if (open) null else it.selectedMetricDetail,
+            )
+        }
+    }
+
+    fun setAlertsEnabled(enabled: Boolean) {
+        _state.update { it.copy(alertSettings = it.alertSettings.copy(enabled = enabled)) }
+        viewModelScope.launch {
+            prefsRepo.saveAlertEnabled(enabled)
+            SevereWeatherScheduler.syncSchedule(getApplication(), enabled)
+            if (enabled) {
+                evaluateAndDispatchAlerts(_state.value.cityWeatherMap, dispatchNotifications = true)
+            }
+        }
+    }
+
+    fun toggleCityAlertMuted(cityId: String) {
+        val currentMuted = _state.value.alertSettings.mutedCityIds
+        val updatedMuted = if (cityId in currentMuted) currentMuted - cityId else currentMuted + cityId
+        _state.update { it.copy(alertSettings = it.alertSettings.copy(mutedCityIds = updatedMuted)) }
+        viewModelScope.launch {
+            prefsRepo.saveMutedAlertCities(updatedMuted)
+            evaluateAndDispatchAlerts(_state.value.cityWeatherMap, dispatchNotifications = false)
+        }
+    }
+
+    fun toggleAlertCategory(category: SevereAlertCategory) {
+        val current = _state.value.alertSettings.enabledCategories
+        val updated = if (category in current) current - category else current + category
+        if (updated.isEmpty()) {
+            showToast("Keep at least one alert type selected")
+            return
+        }
+        _state.update { it.copy(alertSettings = it.alertSettings.copy(enabledCategories = updated)) }
+        viewModelScope.launch {
+            prefsRepo.saveEnabledAlertCategories(updated)
+            evaluateAndDispatchAlerts(_state.value.cityWeatherMap, dispatchNotifications = false)
+        }
+    }
+
+    fun checkAlertsNow() {
+        refreshAllCities()
+        if (_state.value.hasNotificationPermission && _state.value.alertSettings.enabled) {
+            SevereWeatherScheduler.triggerImmediateCheck(getApplication())
+            showToast("Checking saved cities for severe weather…")
+        } else {
+            showToast("Refreshed active alerts in app")
+        }
+    }
+
+    fun sendTestAlertNotification() {
+        val ctx = getApplication<Application>()
+        val city = _state.value.activeCity ?: _state.value.savedCities.firstOrNull()
+        val testAlert = SevereWeatherEvaluator.buildTestAlert(
+            cityId = city?.id ?: "test_city",
+            cityName = city?.name ?: "Your City",
+        )
+        val posted = SevereWeatherNotifier.postAlert(ctx, testAlert)
+        showToast(
+            if (posted) "Test alert sent for ${testAlert.cityName}"
+            else "Allow notification permission to receive alerts"
+        )
+    }
+
+    fun selectCityById(cityId: String) {
+        val idx = _state.value.savedCities.indexOfFirst { it.id == cityId }
+        if (idx >= 0) {
+            _state.update {
+                it.copy(
+                    activeCityIndex = idx,
+                    isAlertsSheetOpen = false,
+                    isCityListOpen = false,
+                    selectedDayIndex = null,
+                    selectedMetricDetail = null,
+                )
+            }
+            viewModelScope.launch { prefsRepo.saveActiveCityIndex(idx) }
+        }
+    }
+
+    private fun evaluateAndDispatchAlerts(
+        bundlesByCityId: Map<String, CityWeatherBundle>,
+        dispatchNotifications: Boolean,
+    ) {
+        val current = _state.value
+        val settings = current.alertSettings
+        val now = System.currentTimeMillis()
+        val alertMap = mutableMapOf<String, List<SevereWeatherAlert>>()
+        var totalAlerts = 0
+
+        current.savedCities.forEach { city ->
+            if (city.id in settings.mutedCityIds) return@forEach
+            val bundle = bundlesByCityId[city.id] ?: return@forEach
+            val alerts = SevereWeatherEvaluator.evaluate(
+                bundle = bundle,
+                enabledCategories = settings.enabledCategories,
+                tempUnit = current.tempUnit,
+                speedUnit = current.speedUnit,
+                nowMillis = now,
+            )
+            if (alerts.isNotEmpty()) {
+                alertMap[city.id] = alerts
+                totalAlerts += alerts.size
+            }
+        }
+
+        _state.update {
+            it.copy(
+                activeCityAlerts = alertMap,
+                alertSettings = it.alertSettings.copy(
+                    lastCheckedMillis = now,
+                    lastAlertCount = totalAlerts,
+                ),
+            )
+        }
+
+        viewModelScope.launch {
+            prefsRepo.saveLastAlertCheck(now, totalAlerts)
+            if (dispatchNotifications && settings.enabled && SevereWeatherNotifier.hasNotificationPermission(getApplication())) {
+                val cooldowns = prefsRepo.readCooldownMap().toMutableMap()
+                var postedAny = false
+                alertMap.values.flatten().forEach { alert ->
+                    val lastSent = cooldowns[alert.signature] ?: 0L
+                    if (now - lastSent >= WeatherPreferencesRepository.ALERT_COOLDOWN_MS) {
+                        if (SevereWeatherNotifier.postAlert(getApplication(), alert)) {
+                            cooldowns[alert.signature] = now
+                            postedAny = true
+                        }
+                    }
+                }
+                if (postedAny) {
+                    prefsRepo.writeCooldownMap(cooldowns)
+                }
+            }
+        }
     }
 
     fun showToast(msg: String) {

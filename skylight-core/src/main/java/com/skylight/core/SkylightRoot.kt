@@ -2,6 +2,7 @@ package com.skylight.core
 
 import android.Manifest
 import android.app.Activity
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.screens.CitiesSearchSheet
+import com.example.ui.screens.WeatherAlertsSheet
 import com.example.ui.screens.WeatherDayDetailSheet
 import com.example.ui.screens.WeatherHomeScreen
 import com.example.ui.screens.WeatherMetricDetailSheet
@@ -52,6 +54,12 @@ fun SkylightRoot(viewModel: WeatherViewModel) {
         viewModel.onLocationPermissionResult(granted)
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onNotificationPermissionResult(granted)
+    }
+
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
@@ -66,6 +74,7 @@ fun SkylightRoot(viewModel: WeatherViewModel) {
                 onSelectCityIndex = viewModel::selectCityIndex,
                 onRefresh = viewModel::refreshAllCities,
                 onOpenCities = { viewModel.openCityList(true) },
+                onOpenAlerts = { viewModel.openAlertsSheet(true) },
                 onToggleUnit = viewModel::toggleTemperatureUnit,
                 onDayClick = viewModel::openDayDetail,
                 onMetricClick = viewModel::openMetricDetail,
@@ -131,6 +140,31 @@ fun SkylightRoot(viewModel: WeatherViewModel) {
                     },
                     onToggleUnit = viewModel::toggleTemperatureUnit,
                     onClose = { viewModel.openCityList(false) },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = state.isAlertsSheetOpen,
+                enter = fadeIn() + slideInVertically { it / 4 },
+                exit = fadeOut() + slideOutVertically { it / 4 },
+            ) {
+                WeatherAlertsSheet(
+                    state = state,
+                    onToggleAlertsEnabled = viewModel::setAlertsEnabled,
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            viewModel.refreshNotificationPermission()
+                            viewModel.showToast("Enable notifications for Skylight in system settings")
+                        }
+                    },
+                    onToggleCityAlert = viewModel::toggleCityAlertMuted,
+                    onToggleCategory = viewModel::toggleAlertCategory,
+                    onSelectAlertCity = viewModel::selectCityById,
+                    onCheckNow = viewModel::checkAlertsNow,
+                    onSendTestAlert = viewModel::sendTestAlertNotification,
+                    onClose = { viewModel.openAlertsSheet(false) },
                 )
             }
 
