@@ -94,6 +94,7 @@ fun CrescentHomeWidgetCard(
     onOpenSystemAction: (String) -> Unit,
     onOpenShade: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSkylight: () -> Unit,
     onNoteChange: (String) -> Unit,
     onMovePage: (Int) -> Unit,
     onRemove: () -> Unit,
@@ -190,6 +191,12 @@ fun CrescentHomeWidgetCard(
                     }
                 }
             }
+        } else if (widget.type == CrescentWidgetType.SKYLIGHT_WEATHER) {
+            SkylightWeatherWidgetCard(
+                isEditMode = isEditMode,
+                onOpenSkylight = onOpenSkylight,
+                modifier = Modifier.fillMaxSize(),
+            )
         } else {
             LiquidGlassSurface(
                 frostedEnabled = s.frostedEnabled,
@@ -220,6 +227,7 @@ fun CrescentHomeWidgetCard(
                         onOpenShade = onOpenShade,
                         onOpenSettings = onOpenSettings,
                     )
+                    CrescentWidgetType.SKYLIGHT_WEATHER -> Unit
                 }
             }
         }

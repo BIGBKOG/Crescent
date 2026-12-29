@@ -19,6 +19,28 @@
         <intent>
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
         </intent>
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+        </intent>
+        <intent>
+            <action android:name="com.samsung.android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
+        <!-- Samsung Galaxy Wearable & Buds Manager plugins (no launcher icon, so explicitly declared) -->
+        <package android:name="com.samsung.android.app.watchmanager" />
+        <package android:name="com.samsung.android.app.wearable" />
+        <package android:name="com.samsung.accessory" />
+        <package android:name="com.samsung.accessory.budsunitemgr" />
+        <package android:name="com.samsung.accessory.paranmgr" />
+        <package android:name="com.samsung.accessory.pearlmgr" />
+        <package android:name="com.samsung.accessory.jellymgr" />
+        <package android:name="com.samsung.accessory.zenithmgr" />
+        <package android:name="com.samsung.accessory.berrymgr" />
+        <package android:name="com.samsung.accessory.atticmgr" />
+        <package android:name="com.samsung.accessory.neobeanmgr" />
+        <package android:name="com.samsung.accessory.popcornmgr" />
+        <package android:name="com.samsung.accessory.fridaymgr" />
+        <package android:name="com.samsung.android.heartplugin" />
+        <package android:name="com.samsung.android.geargplugin" />
     </queries>
 
     <application

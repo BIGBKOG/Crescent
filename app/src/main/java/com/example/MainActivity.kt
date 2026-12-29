@@ -116,10 +116,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingWidgetBind = appWidgetId to info
-        if (host.tryBindWidget(appWidgetId, info.provider)) {
+        if (host.tryBindWidget(appWidgetId, info.provider, info.profile)) {
             continueAfterBind(appWidgetId, info)
         } else {
-            val intent = host.createBindIntent(appWidgetId, info.provider)
+            val intent = host.createBindIntent(appWidgetId, info.provider, info.profile)
             runCatching {
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, REQUEST_BIND_APPWIDGET)

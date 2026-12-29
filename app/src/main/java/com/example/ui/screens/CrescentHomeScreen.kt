@@ -1178,6 +1178,7 @@ private fun UnifiedHomeGrid(
                 onOpenSystemAction = onOpenSystemAction,
                 onOpenShade = onOpenShade,
                 onOpenSettings = onOpenSettings,
+                onOpenSkylight = { onLaunchItem(CrescentItemKeys.SKYLIGHT) },
                 onNoteChange = onNoteChange,
                 onMovePage = { delta -> onMoveWidgetPage(widget.id, delta) },
                 onRemove = { onRemoveWidget(widget.id) },

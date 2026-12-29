@@ -8,8 +8,13 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.os.UserHandle
+import android.os.UserManager
 import android.util.SizeF
 import android.view.MotionEvent
 import com.example.model.CrescentItemKeys
@@ -79,23 +84,96 @@ class CrescentWidgetHostManager(context: Context) {
     fun loadInstalledSystemWidgets(): List<SystemWidgetProviderInfo> {
         val mgr = appWidgetManager ?: return emptyList()
         val pm = appContext.packageManager
-        val providers = runCatching { mgr.installedProviders }.getOrDefault(emptyList())
-        val density = appContext.resources.displayMetrics.density.coerceAtLeast(1f)
+        val userManager = appContext.getSystemService(Context.USER_SERVICE) as? UserManager
+        val launcherApps = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        val profiles: List<UserHandle> = runCatching {
+            userManager?.userProfiles?.takeIf { it.isNotEmpty() }
+        }.getOrNull() ?: listOf(Process.myUserHandle())
 
-        return providers.mapNotNull { info ->
+        val collected = LinkedHashMap<String, AppWidgetProviderInfo>()
+        fun addProvider(info: AppWidgetProviderInfo) {
+            val provider = info.provider ?: return
+            val profile = runCatching { info.profile }.getOrNull()
+            val key = "${profile?.hashCode() ?: 0}/${provider.flattenToString()}"
+            if (!collected.containsKey(key)) {
+                collected[key] = info
+            }
+        }
+
+        // 1. Default installed providers
+        runCatching { mgr.installedProviders }.getOrDefault(emptyList()).forEach(::addProvider)
+
+        // 2. All user profiles (e.g., personal, work / dual profiles)
+        profiles.forEach { profile ->
+            runCatching { mgr.getInstalledProvidersForProfile(profile) }
+                .getOrDefault(emptyList())
+                .forEach(::addProvider)
+        }
+
+        // 3. Explicit per-package lookup for Samsung Galaxy Buds/Wearable plugins & widget receivers
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val candidatePackages = LinkedHashSet<String>()
+            candidatePackages.addAll(SAMSUNG_ACCESSORY_PACKAGES)
+            listOf(
+                AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+                SAMSUNG_APPWIDGET_UPDATE_ACTION,
+            ).forEach { action ->
+                val receivers = runCatching {
+                    val intent = Intent(action)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.queryBroadcastReceivers(intent, PackageManager.ResolveInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.queryBroadcastReceivers(intent, 0)
+                    }
+                }.getOrDefault(emptyList())
+                receivers.mapNotNullTo(candidatePackages) { it.activityInfo?.packageName }
+            }
+
+            profiles.forEach { profile ->
+                candidatePackages.forEach { pkg ->
+                    runCatching { mgr.getInstalledProvidersForPackage(pkg, profile) }
+                        .getOrDefault(emptyList())
+                        .forEach(::addProvider)
+                }
+            }
+        }
+
+        val densityDpi = appContext.resources.displayMetrics.densityDpi
+
+        return collected.values.mapNotNull { info ->
             val provider = info.provider ?: return@mapNotNull null
             val pkg = provider.packageName ?: return@mapNotNull null
+            val profile = runCatching { info.profile }.getOrNull()
+
+            // Keep home-screen widgets, unspecified-category widgets, and Samsung accessory widgets
+            // (in case a Buds Manager plugin uses a vendor widgetCategory flag on One UI).
+            val isSamsungAccessory = pkg in SAMSUNG_ACCESSORY_PACKAGES ||
+                pkg.startsWith("com.samsung.accessory.")
+            val supportsHome = info.widgetCategory == 0 ||
+                (info.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0
+            if (!supportsHome && !isSamsungAccessory) {
+                return@mapNotNull null
+            }
 
             val appLabel = runCatching {
                 val appInfo = pm.getApplicationInfo(pkg, 0)
                 pm.getApplicationLabel(appInfo).toString()
-            }.getOrDefault(pkg)
+            }.getOrElse {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && profile != null) {
+                    runCatching {
+                        val appInfo = launcherApps?.getApplicationInfo(pkg, 0, profile)
+                        if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else pkg
+                    }.getOrDefault(pkg)
+                } else {
+                    pkg
+                }
+            }
 
             val label = runCatching {
                 info.loadLabel(pm).orEmpty()
             }.getOrDefault("").ifBlank { appLabel }
 
-            val densityDpi = appContext.resources.displayMetrics.densityDpi
             val icon = runCatching { info.loadIcon(appContext, densityDpi) }
                 .getOrNull()
                 ?: runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
@@ -118,6 +196,7 @@ class CrescentWidgetHostManager(context: Context) {
                 spanRows = spanRows,
                 needsConfiguration = needsConfig,
                 isResizable = isResizable,
+                profile = profile,
             )
         }.sortedWith(compareBy({ it.appLabel.lowercase() }, { it.label.lowercase() }))
     }
@@ -146,9 +225,7 @@ class CrescentWidgetHostManager(context: Context) {
     private fun checkNeedsConfiguration(info: AppWidgetProviderInfo): Boolean {
         if (info.configure == null) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val optionalMask = AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL or
-                AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE
-            if ((info.widgetFeatures and optionalMask) == optionalMask) {
+            if ((info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) != 0) {
                 return false
             }
         }
@@ -166,17 +243,32 @@ class CrescentWidgetHostManager(context: Context) {
         }
     }
 
-    fun tryBindWidget(appWidgetId: Int, provider: ComponentName): Boolean {
+    fun tryBindWidget(
+        appWidgetId: Int,
+        provider: ComponentName,
+        profile: UserHandle? = null,
+    ): Boolean {
         val mgr = appWidgetManager ?: return false
         return runCatching {
-            mgr.bindAppWidgetIdIfAllowed(appWidgetId, provider)
+            if (profile != null) {
+                mgr.bindAppWidgetIdIfAllowed(appWidgetId, profile, provider, null)
+            } else {
+                mgr.bindAppWidgetIdIfAllowed(appWidgetId, provider)
+            }
         }.getOrDefault(false)
     }
 
-    fun createBindIntent(appWidgetId: Int, provider: ComponentName): Intent =
+    fun createBindIntent(
+        appWidgetId: Int,
+        provider: ComponentName,
+        profile: UserHandle? = null,
+    ): Intent =
         Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+            if (profile != null) {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, profile)
+            }
         }
 
     fun startConfigureActivity(
@@ -229,5 +321,23 @@ class CrescentWidgetHostManager(context: Context) {
     companion object {
         const val HOST_ID = 0x4352_4553 // "CRES"
         const val REQUEST_CONFIGURE_APPWIDGET = 9042
+        private const val SAMSUNG_APPWIDGET_UPDATE_ACTION = "com.samsung.android.appwidget.action.APPWIDGET_UPDATE"
+        private val SAMSUNG_ACCESSORY_PACKAGES = setOf(
+            "com.samsung.android.app.watchmanager",
+            "com.samsung.android.app.wearable",
+            "com.samsung.accessory",
+            "com.samsung.accessory.budsunitemgr",
+            "com.samsung.accessory.paranmgr",
+            "com.samsung.accessory.pearlmgr",
+            "com.samsung.accessory.jellymgr",
+            "com.samsung.accessory.zenithmgr",
+            "com.samsung.accessory.berrymgr",
+            "com.samsung.accessory.atticmgr",
+            "com.samsung.accessory.neobeanmgr",
+            "com.samsung.accessory.popcornmgr",
+            "com.samsung.accessory.fridaymgr",
+            "com.samsung.android.heartplugin",
+            "com.samsung.android.geargplugin",
+        )
     }
 }

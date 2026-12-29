@@ -2,6 +2,7 @@ package com.example.model
 
 import android.content.ComponentName
 import android.graphics.drawable.Drawable
+import android.os.UserHandle
 import androidx.compose.runtime.Immutable
 
 object CrescentItemKeys {
@@ -49,6 +50,7 @@ enum class CrescentWidgetType(
     SEARCH_BAR("Quick Search", "Tap to search your App Drawer (5×1)", 5, 1),
     QUICK_NOTE("Quick Note", "Pinned note right inside the grid (3×2)", 3, 2),
     QUICK_ACTIONS("Quick Actions", "Torch, Wi-Fi, Shade & Settings (5×1)", 5, 1),
+    SKYLIGHT_WEATHER("Skylight Weather", "Live city conditions & forecast (3×2)", 3, 2),
 }
 
 @Immutable
@@ -63,6 +65,7 @@ data class SystemWidgetProviderInfo(
     val spanRows: Int = 2,
     val needsConfiguration: Boolean = false,
     val isResizable: Boolean = true,
+    val profile: UserHandle? = null,
 )
 
 @Immutable

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -100,7 +102,9 @@ fun CrescentWidgetPickerSheet(
         val q = state.systemWidgetSearchQuery.trim().lowercase()
         if (q.isEmpty()) state.systemWidgets
         else state.systemWidgets.filter {
-            it.label.lowercase().contains(q) || it.appLabel.lowercase().contains(q)
+            it.label.lowercase().contains(q) ||
+                it.appLabel.lowercase().contains(q) ||
+                it.packageName.lowercase().contains(q)
         }
     }
 
@@ -310,7 +314,7 @@ fun CrescentWidgetPickerSheet(
                                         }
                                         items(
                                             items = providers,
-                                            key = { it.provider.flattenToString() },
+                                            key = { "${it.provider.flattenToString()}_${it.profile?.hashCode() ?: 0}" },
                                         ) { info ->
                                             SystemWidgetProviderCard(
                                                 info = info,
@@ -357,7 +361,23 @@ fun CrescentWidgetPickerSheet(
                                             modifier = Modifier
                                                 .size(46.dp)
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(RainBlue.copy(alpha = 0.18f)),
+                                                .background(
+                                                    if (type == CrescentWidgetType.SKYLIGHT_WEATHER) {
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                Color(0xFF1456B8),
+                                                                Color(0xFF4CA2F2),
+                                                            ),
+                                                        )
+                                                    } else {
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                RainBlue.copy(alpha = 0.18f),
+                                                                RainBlue.copy(alpha = 0.18f),
+                                                            ),
+                                                        )
+                                                    },
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
@@ -541,4 +561,5 @@ private fun widgetIcon(type: CrescentWidgetType): ImageVector = when (type) {
     CrescentWidgetType.SEARCH_BAR -> Icons.Rounded.Search
     CrescentWidgetType.QUICK_NOTE -> Icons.Rounded.EditNote
     CrescentWidgetType.QUICK_ACTIONS -> Icons.Rounded.Tune
+    CrescentWidgetType.SKYLIGHT_WEATHER -> Icons.Rounded.WbSunny
 }
