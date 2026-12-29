@@ -47,11 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.update.GitHubUpdateCard
+import com.example.update.UpdateChannel
 import com.example.model.SevereAlertCategory
 import com.example.model.SevereAlertSeverity
 import com.example.model.SevereWeatherAlert
@@ -429,6 +432,16 @@ fun WeatherAlertsSheet(
                             }
                         }
                     }
+
+                    // GitHub App Updates
+                    SectionLabel("App Updates")
+                    val context = LocalContext.current
+                    val updateChannel = if (context.packageName == "com.aistudio.skylight.wxapp") {
+                        UpdateChannel.SKYLIGHT
+                    } else {
+                        UpdateChannel.CRESCENT
+                    }
+                    GitHubUpdateCard(channel = updateChannel)
 
                     Spacer(modifier = Modifier.height(12.dp))
                 }

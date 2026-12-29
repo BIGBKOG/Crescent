@@ -87,6 +87,8 @@ import com.example.ui.theme.OnSkyPrimary
 import com.example.ui.theme.OnSkySecondary
 import com.example.ui.theme.RainBlue
 import com.example.ui.theme.SolarAmber
+import com.example.update.GitHubUpdateCard
+import com.example.update.UpdateChannel
 import kotlin.math.roundToInt
 
 private enum class SettingsTab(val label: String, val icon: ImageVector) {
@@ -541,6 +543,9 @@ fun CrescentSettingsSheet(
                                             }
                                         }
                                     }
+
+                                    // GitHub Updates
+                                    GitHubUpdateCard(channel = UpdateChannel.CRESCENT)
 
                                     OutlinedButton(
                                         onClick = onReplayTour,
