@@ -52,6 +52,9 @@ data class HourlyWeatherDto(
     @Json(name = "wind_gusts_10m") val windGusts10m: List<Double?> = emptyList(),
     @Json(name = "uv_index") val uvIndex: List<Double?> = emptyList(),
     @Json(name = "is_day") val isDay: List<Int?> = emptyList(),
+    val rain: List<Double?> = emptyList(),
+    val showers: List<Double?> = emptyList(),
+    val snowfall: List<Double?> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -71,6 +74,10 @@ data class DailyWeatherDto(
     @Json(name = "wind_speed_10m_max") val windSpeed10mMax: List<Double?> = emptyList(),
     @Json(name = "wind_gusts_10m_max") val windGusts10mMax: List<Double?> = emptyList(),
     @Json(name = "wind_direction_10m_dominant") val windDirection10mDominant: List<Int?> = emptyList(),
+    @Json(name = "rain_sum") val rainSum: List<Double?> = emptyList(),
+    @Json(name = "showers_sum") val showersSum: List<Double?> = emptyList(),
+    @Json(name = "snowfall_sum") val snowfallSum: List<Double?> = emptyList(),
+    @Json(name = "precipitation_hours") val precipitationHours: List<Double?> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -131,9 +138,9 @@ interface OpenMeteoForecastService {
         const val CURRENT_FIELDS =
             "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,dew_point_2m,visibility"
         const val HOURLY_FIELDS =
-            "temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,pressure_msl,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day"
+            "temperature_2m,relative_humidity_2m,dew_point_2m,apparent_temperature,precipitation_probability,precipitation,rain,showers,snowfall,weather_code,pressure_msl,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day"
         const val DAILY_FIELDS =
-            "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,daylight_duration,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant"
+            "weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,sunrise,sunset,daylight_duration,uv_index_max,precipitation_sum,rain_sum,showers_sum,snowfall_sum,precipitation_hours,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant"
     }
 }
 

@@ -78,6 +78,7 @@ fun SkylightRoot(viewModel: WeatherViewModel) {
                 onToggleUnit = viewModel::toggleTemperatureUnit,
                 onDayClick = viewModel::openDayDetail,
                 onMetricClick = viewModel::openMetricDetail,
+                onSelectEnsembleModel = viewModel::selectEnsembleModel,
             )
 
             AnimatedVisibility(
@@ -114,6 +115,11 @@ fun SkylightRoot(viewModel: WeatherViewModel) {
                         metricType = metric,
                         tempUnit = state.tempUnit,
                         speedUnit = state.speedUnit,
+                        selectedEnsembleModel = state.selectedEnsembleModel,
+                        isLoadingEnsembleModel = state.isLoadingEnsembleModel,
+                        selectedCertaintyFilter = state.selectedCertaintyFilter,
+                        onSelectEnsembleModel = viewModel::selectEnsembleModel,
+                        onSelectCertaintyFilter = viewModel::selectCertaintyFilter,
                         onClose = viewModel::closeMetricDetail,
                     )
                 }

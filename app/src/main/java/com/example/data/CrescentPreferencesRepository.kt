@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.CrescentItemKeys
 import com.example.model.CrescentSettings
 import com.example.model.CrescentWidgetType
+import com.example.model.HomeFolderData
 import com.example.model.HomePageData
 import com.example.model.HomeWidgetData
 import com.squareup.moshi.Moshi
@@ -39,6 +40,12 @@ private data class SerializedPageDto(
     val widgets: List<SerializedWidgetDto> = emptyList(),
 )
 
+private data class SerializedFolderDto(
+    val id: String = "",
+    val name: String = "Folder",
+    val itemKeys: List<String> = emptyList(),
+)
+
 private data class CrescentBackupDto(
     val app: String = "Crescent",
     val backupVersion: Int = 1,
@@ -60,6 +67,8 @@ private data class CrescentBackupDto(
     val dockKeys: List<String> = CrescentItemKeys.DEFAULT_DOCK_KEYS,
     val noteWidgetText: String = "",
     val pages: List<SerializedPageDto> = emptyList(),
+    val folders: List<SerializedFolderDto> = emptyList(),
+    val drawerFolders: List<SerializedFolderDto> = emptyList(),
 )
 
 data class CrescentBackupRestoreResult(
@@ -75,6 +84,8 @@ class CrescentPreferencesRepository(private val context: Context) {
 
     private val pagesListType = Types.newParameterizedType(List::class.java, SerializedPageDto::class.java)
     private val pagesAdapter = moshi.adapter<List<SerializedPageDto>>(pagesListType)
+    private val foldersListType = Types.newParameterizedType(List::class.java, SerializedFolderDto::class.java)
+    private val foldersAdapter = moshi.adapter<List<SerializedFolderDto>>(foldersListType)
     private val backupAdapter = moshi.adapter(CrescentBackupDto::class.java).indent("  ")
 
     private object Keys {
@@ -95,6 +106,8 @@ class CrescentPreferencesRepository(private val context: Context) {
         val HAS_COMPLETED_TOUR = booleanPreferencesKey("has_completed_tour")
         val HOME_SCREEN_KEYS = stringPreferencesKey("home_screen_keys")
         val HOME_PAGES_JSON = stringPreferencesKey("home_pages_json")
+        val HOME_FOLDERS_JSON = stringPreferencesKey("home_folders_json")
+        val DRAWER_FOLDERS_JSON = stringPreferencesKey("drawer_folders_json")
         val DOCK_KEYS = stringPreferencesKey("dock_keys")
         val NOTE_WIDGET_TEXT = stringPreferencesKey("note_widget_text")
     }
@@ -128,6 +141,16 @@ class CrescentPreferencesRepository(private val context: Context) {
         val showTopClock = prefs[Keys.SHOW_TOP_CLOCK] ?: true
         val defaultRows = if (showTopClock) CrescentItemKeys.GRID_ROWS_WITH_CLOCK else CrescentItemKeys.GRID_ROWS_NO_CLOCK
 
+        val folders = prefs[Keys.HOME_FOLDERS_JSON]
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::decodeFolders)
+            .orEmpty()
+
+        val drawerFolders = prefs[Keys.DRAWER_FOLDERS_JSON]
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::decodeFolders)
+            .orEmpty()
+
         CrescentSettings(
             frostedEnabled = prefs[Keys.FROSTED_ENABLED] ?: true,
             glassBlurDp = (prefs[Keys.GLASS_BLUR_DP] ?: 22f).coerceIn(0f, 40f),
@@ -147,9 +170,28 @@ class CrescentPreferencesRepository(private val context: Context) {
             drawerIconDp = (prefs[Keys.DRAWER_ICON_DP] ?: 56f).coerceIn(44f, 68f),
             hasCompletedTour = prefs[Keys.HAS_COMPLETED_TOUR] ?: false,
             pages = pages.ifEmpty { listOf(HomePageData(id = "page_1")) },
+            folders = folders,
+            drawerFolders = drawerFolders,
             dockKeys = dockKeys,
             noteWidgetText = prefs[Keys.NOTE_WIDGET_TEXT].orEmpty(),
         )
+    }
+
+    private fun decodeFolders(json: String): Map<String, HomeFolderData> {
+        val dtos = runCatching { foldersAdapter.fromJson(json) }.getOrNull().orEmpty()
+        return dtos.mapNotNull { dto ->
+            if (dto.id.isBlank()) return@mapNotNull null
+            val cleanKeys = dto.itemKeys
+                .filter { it.isNotBlank() && !CrescentItemKeys.isFolderKey(it) }
+                .distinct()
+                .take(CrescentItemKeys.MAX_FOLDER_ITEMS)
+            if (cleanKeys.isEmpty()) return@mapNotNull null
+            dto.id to HomeFolderData(
+                id = dto.id,
+                name = dto.name.trim().ifEmpty { "Folder" }.take(24),
+                itemKeys = cleanKeys,
+            )
+        }.toMap()
     }
 
     private fun decodePages(json: String): List<HomePageData> {
@@ -298,6 +340,66 @@ class CrescentPreferencesRepository(private val context: Context) {
         context.crescentDataStore.edit { it[Keys.HOME_PAGES_JSON] = json }
     }
 
+    suspend fun setPagesAndFolders(pages: List<HomePageData>, folders: Map<String, HomeFolderData>) {
+        val pageDtos = pages.map { page ->
+            SerializedPageDto(
+                id = page.id,
+                slots = page.appSlots.mapKeys { it.key.toString() },
+                widgets = page.widgets.map {
+                    SerializedWidgetDto(
+                        id = it.id,
+                        type = it.type.name,
+                        col = it.col,
+                        row = it.row,
+                        spanCols = it.spanCols,
+                        spanRows = it.spanRows,
+                        systemAppWidgetId = it.systemAppWidgetId,
+                        systemProviderLabel = it.systemProviderLabel,
+                        systemProviderPackage = it.systemProviderPackage,
+                        systemProviderClass = it.systemProviderClass,
+                    )
+                },
+            )
+        }
+        val folderDtos = folders.values.map {
+            SerializedFolderDto(
+                id = it.id,
+                name = it.name,
+                itemKeys = it.itemKeys,
+            )
+        }
+        val pagesJson = pagesAdapter.toJson(pageDtos)
+        val foldersJson = foldersAdapter.toJson(folderDtos)
+        context.crescentDataStore.edit {
+            it[Keys.HOME_PAGES_JSON] = pagesJson
+            it[Keys.HOME_FOLDERS_JSON] = foldersJson
+        }
+    }
+
+    suspend fun setFolders(folders: Map<String, HomeFolderData>) {
+        val folderDtos = folders.values.map {
+            SerializedFolderDto(
+                id = it.id,
+                name = it.name,
+                itemKeys = it.itemKeys,
+            )
+        }
+        val json = foldersAdapter.toJson(folderDtos)
+        context.crescentDataStore.edit { it[Keys.HOME_FOLDERS_JSON] = json }
+    }
+
+    suspend fun setDrawerFolders(folders: Map<String, HomeFolderData>) {
+        val folderDtos = folders.values.map {
+            SerializedFolderDto(
+                id = it.id,
+                name = it.name,
+                itemKeys = it.itemKeys,
+            )
+        }
+        val json = foldersAdapter.toJson(folderDtos)
+        context.crescentDataStore.edit { it[Keys.DRAWER_FOLDERS_JSON] = json }
+    }
+
     suspend fun setDockKeys(keys: List<String>) {
         context.crescentDataStore.edit {
             it[Keys.DOCK_KEYS] = keys.distinct().take(CrescentItemKeys.MAX_DOCK_ITEMS).joinToString("\n")
@@ -347,6 +449,20 @@ class CrescentPreferencesRepository(private val context: Context) {
                             systemProviderClass = it.systemProviderClass,
                         )
                     },
+                )
+            },
+            folders = settings.folders.values.map {
+                SerializedFolderDto(
+                    id = it.id,
+                    name = it.name,
+                    itemKeys = it.itemKeys,
+                )
+            },
+            drawerFolders = settings.drawerFolders.values.map {
+                SerializedFolderDto(
+                    id = it.id,
+                    name = it.name,
+                    itemKeys = it.itemKeys,
                 )
             },
         )
@@ -399,6 +515,34 @@ class CrescentPreferencesRepository(private val context: Context) {
             .distinct()
             .take(CrescentItemKeys.MAX_DOCK_ITEMS)
 
+        val restoredFolders = dto.folders.mapNotNull { f ->
+            if (f.id.isBlank()) return@mapNotNull null
+            val cleanKeys = f.itemKeys
+                .filter { it.isNotBlank() && !CrescentItemKeys.isFolderKey(it) }
+                .distinct()
+                .take(CrescentItemKeys.MAX_FOLDER_ITEMS)
+            if (cleanKeys.isEmpty()) return@mapNotNull null
+            f.id to HomeFolderData(
+                id = f.id,
+                name = f.name.trim().ifEmpty { "Folder" }.take(24),
+                itemKeys = cleanKeys,
+            )
+        }.toMap()
+
+        val restoredDrawerFolders = dto.drawerFolders.mapNotNull { f ->
+            if (f.id.isBlank()) return@mapNotNull null
+            val cleanKeys = f.itemKeys
+                .filter { it.isNotBlank() && !CrescentItemKeys.isFolderKey(it) }
+                .distinct()
+                .take(CrescentItemKeys.MAX_FOLDER_ITEMS)
+            if (cleanKeys.isEmpty()) return@mapNotNull null
+            f.id to HomeFolderData(
+                id = f.id,
+                name = f.name.trim().ifEmpty { "Folder" }.take(24),
+                itemKeys = cleanKeys,
+            )
+        }.toMap()
+
         val restoredSettings = CrescentSettings(
             frostedEnabled = dto.frostedEnabled,
             glassBlurDp = dto.glassBlurDp.coerceIn(0f, 40f),
@@ -416,6 +560,8 @@ class CrescentPreferencesRepository(private val context: Context) {
             drawerIconDp = dto.drawerIconDp.coerceIn(44f, 68f),
             hasCompletedTour = true,
             pages = restoredPages,
+            folders = restoredFolders,
+            drawerFolders = restoredDrawerFolders,
             dockKeys = dockKeys,
             noteWidgetText = dto.noteWidgetText,
         )
@@ -438,6 +584,24 @@ class CrescentPreferencesRepository(private val context: Context) {
                 )
             }
         )
+        val foldersJson = foldersAdapter.toJson(
+            restoredFolders.values.map {
+                SerializedFolderDto(
+                    id = it.id,
+                    name = it.name,
+                    itemKeys = it.itemKeys,
+                )
+            }
+        )
+        val drawerFoldersJson = foldersAdapter.toJson(
+            restoredDrawerFolders.values.map {
+                SerializedFolderDto(
+                    id = it.id,
+                    name = it.name,
+                    itemKeys = it.itemKeys,
+                )
+            }
+        )
 
         context.crescentDataStore.edit {
             it[Keys.FROSTED_ENABLED] = restoredSettings.frostedEnabled
@@ -456,6 +620,8 @@ class CrescentPreferencesRepository(private val context: Context) {
             it[Keys.DRAWER_ICON_DP] = restoredSettings.drawerIconDp
             it[Keys.HAS_COMPLETED_TOUR] = true
             it[Keys.HOME_PAGES_JSON] = pagesJson
+            it[Keys.HOME_FOLDERS_JSON] = foldersJson
+            it[Keys.DRAWER_FOLDERS_JSON] = drawerFoldersJson
             it[Keys.DOCK_KEYS] = dockKeys.joinToString("\n")
             it[Keys.NOTE_WIDGET_TEXT] = restoredSettings.noteWidgetText
         }

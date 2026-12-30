@@ -72,9 +72,11 @@ import com.example.model.SpeedUnit
 import com.example.model.TempUnit
 import com.example.model.formatPrecip
 import com.example.model.formatPressure
+import com.example.model.formatSnow
 import com.example.model.formatSpeed
 import com.example.model.formatTemp
 import com.example.model.windCompassLabel
+import com.example.ui.components.DailyCertaintyBanner
 import com.example.ui.components.WeatherCardHeader
 import com.example.ui.components.WeatherConditionIcon
 import com.example.ui.components.WeatherGlassCard
@@ -425,6 +427,13 @@ fun WeatherDayDetailSheet(
                         }
                     }
 
+                    // Per-day Forecast Certainty & Storm/Snow/Rain Window
+                    DailyCertaintyBanner(
+                        day = day,
+                        tempUnit = tempUnit,
+                        speedUnit = speedUnit,
+                    )
+
                     // Daily Summary Outlook Card (Pure in-app commentary)
                     WeatherGlassCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -468,9 +477,13 @@ private fun DayBreakdownGrid(
         ) {
             DayBreakdownCell(
                 icon = Icons.Rounded.WaterDrop,
-                title = "Precipitation",
-                value = formatPrecip(day.precipSumMm, speedUnit),
-                detail = "${day.precipProbabilityMax}% max chance",
+                title = if (day.snowfallSumCm >= 0.2) "Snow & Precip" else "Precipitation",
+                value = if (day.snowfallSumCm >= 0.2) formatSnow(day.snowfallSumCm, speedUnit) else formatPrecip(day.precipSumMm, speedUnit),
+                detail = if (day.snowfallSumCm >= 0.2) {
+                    "${day.precipProbabilityMax}% chance · Liquid ${formatPrecip(day.precipSumMm, speedUnit)}"
+                } else {
+                    "${day.precipProbabilityMax}% max chance"
+                },
                 modifier = Modifier.weight(1f),
             )
             DayBreakdownCell(

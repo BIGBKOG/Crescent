@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.CityWeatherBundle
 import com.example.model.DailyForecast
 import com.example.model.DayChartMetric
+import com.example.model.EnsembleModelSource
 import com.example.model.SevereAlertSeverity
 import com.example.model.SevereWeatherAlert
 import com.example.model.SkyMood
@@ -70,10 +71,12 @@ import com.example.model.WeatherUiState
 import com.example.model.formatTemp
 import com.example.ui.components.AnimatedSkyBackdrop
 import com.example.ui.components.BentoConditionSection
+import com.example.ui.components.ForecastOutlookCard
 import com.example.ui.components.TemperatureRangeBar
 import com.example.ui.components.WeatherCardHeader
 import com.example.ui.components.WeatherConditionIcon
 import com.example.ui.components.WeatherGlassCard
+import com.example.ui.components.certaintyAccentColor
 import com.example.ui.theme.OnSkyMuted
 import com.example.ui.theme.OnSkyPrimary
 import com.example.ui.theme.OnSkySecondary
@@ -94,6 +97,7 @@ fun WeatherHomeScreen(
     onToggleUnit: () -> Unit,
     onDayClick: (Int, DayChartMetric) -> Unit,
     onMetricClick: (WeatherMetricType) -> Unit,
+    onSelectEnsembleModel: (EnsembleModelSource) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val activeBundle = state.activeBundle
@@ -178,6 +182,9 @@ fun WeatherHomeScreen(
                     onOpenAlerts = onOpenAlerts,
                     onDayClick = onDayClick,
                     onMetricClick = onMetricClick,
+                    selectedEnsembleModel = state.selectedEnsembleModel,
+                    isLoadingEnsembleModel = state.isLoadingEnsembleModel && page == state.activeCityIndex,
+                    onSelectEnsembleModel = onSelectEnsembleModel,
                 )
             }
 
@@ -301,6 +308,9 @@ private fun CityWeatherPage(
     onOpenAlerts: () -> Unit,
     onDayClick: (Int, DayChartMetric) -> Unit,
     onMetricClick: (WeatherMetricType) -> Unit,
+    selectedEnsembleModel: EnsembleModelSource = EnsembleModelSource.GFS,
+    isLoadingEnsembleModel: Boolean = false,
+    onSelectEnsembleModel: (EnsembleModelSource) -> Unit = {},
 ) {
     if (bundle == null) {
         Box(
@@ -545,6 +555,20 @@ private fun CityWeatherPage(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            // 1b. Forecast Certainty + Storm / Snow / Rain Outlook Card
+            if (bundle.outlook != null) {
+                ForecastOutlookCard(
+                    bundle = bundle,
+                    tempUnit = tempUnit,
+                    speedUnit = speedUnit,
+                    selectedModel = selectedEnsembleModel,
+                    isLoadingModel = isLoadingEnsembleModel,
+                    onSelectModel = onSelectEnsembleModel,
+                    onClick = { onMetricClick(WeatherMetricType.FORECAST_OUTLOOK) },
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             // 2. 10-Day Forecast Card — tap ANY day (like "Tomorrow") to see full details INSIDE the app!
             WeatherGlassCard(
                 modifier = Modifier
@@ -613,15 +637,29 @@ private fun DailyForecastRow(
             .testTag("daily_row_${day.dayIndex}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = day.dayLabel,
-            style = MaterialTheme.typography.titleMedium.copy(
-                color = OnSkyPrimary,
-                fontWeight = if (day.dayIndex <= 1) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            maxLines = 1,
-            modifier = Modifier.width(84.dp),
-        )
+        Row(
+            modifier = Modifier.width(88.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            day.certainty?.let { c ->
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(certaintyAccentColor(c.level))
+                )
+            }
+            Text(
+                text = day.dayLabel,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    color = OnSkyPrimary,
+                    fontWeight = if (day.dayIndex <= 1) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

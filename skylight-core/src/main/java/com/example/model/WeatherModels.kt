@@ -36,7 +36,95 @@ enum class WeatherMetricType(val title: String) {
     VISIBILITY("Visibility"),
     PRESSURE("Pressure"),
     MOON_PHASE("Moon Phase"),
+    FORECAST_OUTLOOK("Forecast Certainty"),
 }
+
+enum class ForecastCertaintyLevel(val label: String, val shortLabel: String) {
+    HIGH("High Certainty", "Certain"),
+    MODERATE("Moderate Confidence", "Moderate"),
+    LOW("Uncertain", "Uncertain"),
+    UNPREDICTABLE("Unpredictable", "Unpredictable"),
+}
+
+enum class EnsembleModelSource(
+    val apiModelId: String,
+    val shortLabel: String,
+    val fullName: String,
+) {
+    GFS("gfs_seamless", "GFS", "NOAA GFS"),
+    ECMWF("ecmwf_ifs025", "ECMWF", "European ECMWF"),
+    ICON("icon_seamless", "ICON", "DWD ICON"),
+}
+
+enum class CertaintyFilter(val label: String) {
+    ALL("All"),
+    HIGH_CERTAINTY("Certain"),
+    UNCERTAIN("Uncertain"),
+}
+
+enum class PrecipitationHazard(val label: String) {
+    NONE("Dry"),
+    RAIN("Rain"),
+    HEAVY_RAIN("Heavy Rain"),
+    SNOW("Snow"),
+    HEAVY_SNOW("Heavy Snow"),
+    MIX("Rain & Snow Mix"),
+    THUNDERSTORM("Thunderstorm"),
+    SEVERE_STORM("Severe Storm"),
+}
+
+@Immutable
+data class DailyCertaintyOutlook(
+    val level: ForecastCertaintyLevel,
+    val score: Int,                  // 0..100
+    val isEnsembleBacked: Boolean,
+    val modelCount: Int,             // 0 when derived from forecast signals
+    val tempMaxLowC: Double,
+    val tempMaxHighC: Double,
+    val tempSpreadC: Double,         // 10th-90th percentile spread (or estimated +/-)
+    val precipLowMm: Double,
+    val precipHighMm: Double,
+    val precipModelAgreePct: Int,    // % of members predicting measurable precip (>=0.5mm)
+    val snowLowCm: Double,
+    val snowHighCm: Double,
+    val snowModelAgreePct: Int,      // % of members predicting measurable snow (>=0.2cm)
+    val gustHighKmh: Double,
+    val hazard: PrecipitationHazard,
+    val timingWindow: String? = null,
+    val headline: String,
+    val reason: String,
+)
+
+@Immutable
+data class HazardEventOutlook(
+    val dayIndex: Int,
+    val dayLabel: String,
+    val hazard: PrecipitationHazard,
+    val title: String,
+    val timingWindow: String?,
+    val probabilityPct: Int,
+    val amountLabel: String,
+    val rangeLabel: String?,
+    val gustLabel: String?,
+    val certainty: ForecastCertaintyLevel,
+    val modelAgreeNote: String?,
+)
+
+@Immutable
+data class CityForecastOutlook(
+    val nearTermLevel: ForecastCertaintyLevel,
+    val nearTermScore: Int,
+    val modelSourceLabel: String,
+    val isEnsembleBacked: Boolean,
+    val modelCount: Int,
+    val summaryHeadline: String,
+    val summaryReason: String,
+    val stormSummary: HazardEventOutlook?,
+    val snowSummary: HazardEventOutlook?,
+    val rainSummary: HazardEventOutlook?,
+    val notableEvents: List<HazardEventOutlook>,
+    val modelSource: EnsembleModelSource = EnsembleModelSource.GFS,
+)
 
 enum class DayChartMetric(val label: String) {
     TEMPERATURE("Temperature"),
@@ -119,6 +207,9 @@ data class HourlyForecastPoint(
     val visibilityMeters: Double,
     val cloudCoverPercent: Int,
     val usAqi: Int? = null,
+    val rainMm: Double = 0.0,
+    val showersMm: Double = 0.0,
+    val snowfallCm: Double = 0.0,
 )
 
 @Immutable
@@ -151,6 +242,11 @@ data class DailyForecast(
     val pressureMinHpa: Double,
     val pressureMaxHpa: Double,
     val hourlyBreakdown: List<HourlyForecastPoint>,
+    val rainSumMm: Double = 0.0,
+    val showersSumMm: Double = 0.0,
+    val snowfallSumCm: Double = 0.0,
+    val precipHours: Double = 0.0,
+    val certainty: DailyCertaintyOutlook? = null,
 )
 
 @Immutable
@@ -204,6 +300,7 @@ data class CityWeatherBundle(
     val airQuality: AirQualitySnapshot?,
     val moonPhase: MoonPhaseInfo,
     val fetchedAtMillis: Long,
+    val outlook: CityForecastOutlook? = null,
 )
 
 @Immutable
@@ -229,6 +326,9 @@ data class WeatherUiState(
     val hasNotificationPermission: Boolean = false,
     val activeCityAlerts: Map<String, List<SevereWeatherAlert>> = emptyMap(),
     val toastMessage: String? = null,
+    val selectedEnsembleModel: EnsembleModelSource = EnsembleModelSource.GFS,
+    val isLoadingEnsembleModel: Boolean = false,
+    val selectedCertaintyFilter: CertaintyFilter = CertaintyFilter.ALL,
 ) {
     val activeCity: SavedCity?
         get() = savedCities.getOrNull(activeCityIndex.coerceIn(0, (savedCities.size - 1).coerceAtLeast(0)))
@@ -262,6 +362,18 @@ fun formatPrecip(mm: Double, speedUnit: SpeedUnit): String = if (speedUnit == Sp
     "${"%.2f".format(inches)} in"
 } else {
     "${"%.1f".format(mm)} mm"
+}
+
+fun formatSnow(cm: Double, speedUnit: SpeedUnit): String = if (speedUnit == SpeedUnit.MPH) {
+    val inches = cm / 2.54
+    if (inches >= 10.0) "${"%.0f".format(inches)} in" else "${"%.1f".format(inches)} in"
+} else {
+    if (cm >= 10.0) "${"%.0f".format(cm)} cm" else "${"%.1f".format(cm)} cm"
+}
+
+fun formatTempSpread(spreadC: Double, unit: TempUnit): Int = when (unit) {
+    TempUnit.CELSIUS -> spreadC.roundToInt()
+    TempUnit.FAHRENHEIT -> (spreadC * 9.0 / 5.0).roundToInt()
 }
 
 fun formatPressure(hpa: Double, speedUnit: SpeedUnit): String = if (speedUnit == SpeedUnit.MPH) {

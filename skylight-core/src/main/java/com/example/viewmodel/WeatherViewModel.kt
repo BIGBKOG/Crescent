@@ -13,10 +13,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.alerts.SevereWeatherEvaluator
 import com.example.alerts.SevereWeatherNotifier
 import com.example.alerts.SevereWeatherScheduler
+import com.example.data.ForecastCertaintyAnalyzer
 import com.example.data.WeatherPreferencesRepository
 import com.example.data.WeatherRepository
+import com.example.model.CertaintyFilter
 import com.example.model.CityWeatherBundle
 import com.example.model.DayChartMetric
+import com.example.model.EnsembleModelSource
 import com.example.model.SavedCity
 import com.example.model.SevereAlertCategory
 import com.example.model.SevereWeatherAlert
@@ -48,6 +51,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
     private var searchJob: Job? = null
     private var toastJob: Job? = null
+    private var modelSwitchJob: Job? = null
+    private val ensembleSpreadCache = mutableMapOf<String, ForecastCertaintyAnalyzer.EnsembleDailySpread?>()
 
     init {
         loadInitialCities()
@@ -161,11 +166,12 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     fun refreshAllCities() {
         val cities = _state.value.savedCities
         if (cities.isEmpty()) return
+        val model = _state.value.selectedEnsembleModel
         viewModelScope.launch {
             _state.update { it.copy(isRefreshing = true, errorMessage = null) }
             val results = cities.map { city ->
                 async {
-                    city.id to runCatching { weatherRepo.fetchCityWeather(city) }
+                    city.id to runCatching { weatherRepo.fetchCityWeather(city, modelSource = model) }
                 }
             }.awaitAll()
 
@@ -198,8 +204,9 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun fetchSingleCity(city: SavedCity) {
+        val model = _state.value.selectedEnsembleModel
         viewModelScope.launch {
-            runCatching { weatherRepo.fetchCityWeather(city) }
+            runCatching { weatherRepo.fetchCityWeather(city, modelSource = model) }
                 .onSuccess { bundle ->
                     val updatedMap = _state.value.cityWeatherMap + (city.id to bundle)
                     _state.update { current ->
@@ -351,6 +358,62 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
     fun closeMetricDetail() {
         _state.update { it.copy(selectedMetricDetail = null) }
+    }
+
+    fun selectCertaintyFilter(filter: CertaintyFilter) {
+        _state.update { it.copy(selectedCertaintyFilter = filter) }
+    }
+
+    fun selectEnsembleModel(model: EnsembleModelSource) {
+        val currentState = _state.value
+        val activeCity = currentState.activeCity
+        val activeBundle = currentState.activeBundle
+        _state.update { it.copy(selectedEnsembleModel = model) }
+        if (activeCity == null || activeBundle == null) return
+
+        val cacheKey = "${activeCity.id}_${model.name}"
+        if (ensembleSpreadCache.containsKey(cacheKey)) {
+            val cached = ensembleSpreadCache[cacheKey]
+            val (enrichedDays, outlook) = ForecastCertaintyAnalyzer.enrichDaysAndBuildOutlook(
+                days = activeBundle.dailyTenDays,
+                ensemble = cached,
+                modelSource = model,
+            )
+            _state.update { s ->
+                s.copy(
+                    cityWeatherMap = s.cityWeatherMap + (activeCity.id to activeBundle.copy(
+                        dailyTenDays = enrichedDays,
+                        outlook = outlook,
+                    )),
+                    isLoadingEnsembleModel = false,
+                )
+            }
+            return
+        }
+
+        modelSwitchJob?.cancel()
+        modelSwitchJob = viewModelScope.launch {
+            _state.update { it.copy(isLoadingEnsembleModel = true) }
+            val spread = weatherRepo.fetchEnsembleSpread(activeCity, model)
+            ensembleSpreadCache[cacheKey] = spread
+            // Guard against stale selection if user tapped another model while fetching
+            if (_state.value.selectedEnsembleModel != model) return@launch
+            val latestBundle = _state.value.cityWeatherMap[activeCity.id] ?: activeBundle
+            val (enrichedDays, outlook) = ForecastCertaintyAnalyzer.enrichDaysAndBuildOutlook(
+                days = latestBundle.dailyTenDays,
+                ensemble = spread,
+                modelSource = model,
+            )
+            _state.update { s ->
+                s.copy(
+                    cityWeatherMap = s.cityWeatherMap + (activeCity.id to latestBundle.copy(
+                        dailyTenDays = enrichedDays,
+                        outlook = outlook,
+                    )),
+                    isLoadingEnsembleModel = false,
+                )
+            }
+        }
     }
 
     // ---- Severe Weather Alert Notifications ----

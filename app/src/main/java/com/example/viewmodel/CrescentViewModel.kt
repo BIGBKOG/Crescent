@@ -12,6 +12,7 @@ import com.example.model.CrescentItemKeys
 import com.example.model.CrescentOverlay
 import com.example.model.CrescentUiState
 import com.example.model.CrescentWidgetType
+import com.example.model.HomeFolderData
 import com.example.model.HomePageData
 import com.example.model.HomeWidgetData
 import com.example.model.SystemWidgetProviderInfo
@@ -270,8 +271,12 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
             w.systemAppWidgetId?.let { widgetHostManager.deleteWidgetId(it) }
         }
         val updated = pages.filterIndexed { idx, _ -> idx != activeIdx }
+        val activeFolderIds = updated.flatMap { p ->
+            p.appSlots.values.mapNotNull { CrescentItemKeys.folderIdFromKey(it) }
+        }.toSet()
+        val cleanedFolders = _state.value.settings.folders.filterKeys { it in activeFolderIds }
         val newActive = activeIdx.coerceIn(0, updated.lastIndex)
-        persistPages(updated, nextActivePage = newActive)
+        persistPagesAndFolders(updated, cleanedFolders, nextActivePage = newActive)
         showToast("Removed page ${activeIdx + 1}")
     }
 
@@ -346,6 +351,500 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
             if (idx == pageIndex) p.copy(appSlots = mutableSlots) else p
         }
         persistPages(updated)
+    }
+
+    // ---- Folder CRUD & Merge (Home & App Drawer) ----
+
+    fun openFolder(folderId: String, isDrawer: Boolean = false) {
+        val exists = if (isDrawer) {
+            _state.value.settings.drawerFolders.containsKey(folderId)
+        } else {
+            _state.value.settings.folders.containsKey(folderId)
+        }
+        if (exists) {
+            _state.update {
+                it.copy(
+                    openFolderId = folderId,
+                    openFolderIsDrawer = isDrawer,
+                    selectedActionItemKey = null,
+                )
+            }
+        }
+    }
+
+    fun closeFolder() {
+        _state.update { it.copy(openFolderId = null) }
+    }
+
+    fun renameFolder(folderId: String, newName: String, isDrawer: Boolean = false) {
+        val trimmed = newName.trim().ifEmpty { "Folder" }.take(24)
+        if (isDrawer) {
+            val current = _state.value.settings.drawerFolders
+            val folder = current[folderId] ?: return
+            if (trimmed == folder.name) return
+            val updated = current + (folderId to folder.copy(name = trimmed))
+            _state.update { it.copy(settings = it.settings.copy(drawerFolders = updated)) }
+            viewModelScope.launch { prefsRepo.setDrawerFolders(updated) }
+        } else {
+            val current = _state.value.settings.folders
+            val folder = current[folderId] ?: return
+            if (trimmed == folder.name) return
+            val updatedFolders = current + (folderId to folder.copy(name = trimmed))
+            _state.update { it.copy(settings = it.settings.copy(folders = updatedFolders)) }
+            viewModelScope.launch { prefsRepo.setFolders(updatedFolders) }
+        }
+    }
+
+    /**
+     * Merges an app or folder inside the App Drawer onto another app or folder.
+     * - App + App -> creates a new Drawer Folder containing both
+     * - App + Drawer Folder -> adds App into that Drawer Folder
+     * - Drawer Folder + App -> adds App into that Drawer Folder
+     * - Drawer Folder + Drawer Folder -> merges both Drawer Folders
+     */
+    fun createOrMergeDrawerFolder(movingKey: String, targetKey: String) {
+        if (movingKey == targetKey) return
+        val folders = _state.value.settings.drawerFolders.toMutableMap()
+        val movingFolderId = CrescentItemKeys.folderIdFromKey(movingKey)
+        val targetFolderId = CrescentItemKeys.folderIdFromKey(targetKey)
+
+        when {
+            targetFolderId != null && movingFolderId == null -> {
+                val folder = folders[targetFolderId] ?: return
+                if (folder.itemKeys.size >= CrescentItemKeys.MAX_FOLDER_ITEMS && movingKey !in folder.itemKeys) {
+                    showToast("Folder is full (max ${CrescentItemKeys.MAX_FOLDER_ITEMS} apps)")
+                    return
+                }
+                // Remove from any other drawer folder first so an app lives in one drawer folder
+                folders.keys.toList().forEach { id ->
+                    if (id != targetFolderId) {
+                        val other = folders[id] ?: return@forEach
+                        if (movingKey in other.itemKeys) {
+                            val left = other.itemKeys.filterNot { it == movingKey }
+                            if (left.size <= 1) folders.remove(id) else folders[id] = other.copy(itemKeys = left)
+                        }
+                    }
+                }
+                val merged = (folder.itemKeys + movingKey).distinct()
+                folders[targetFolderId] = folder.copy(itemKeys = merged)
+                showToast("Added ${resolveItemLabel(movingKey)} to ${folder.name}")
+            }
+            movingFolderId != null && targetFolderId == null -> {
+                val folder = folders[movingFolderId] ?: return
+                if (folder.itemKeys.size >= CrescentItemKeys.MAX_FOLDER_ITEMS && targetKey !in folder.itemKeys) {
+                    showToast("Folder is full (max ${CrescentItemKeys.MAX_FOLDER_ITEMS} apps)")
+                    return
+                }
+                val merged = (folder.itemKeys + targetKey).distinct()
+                folders[movingFolderId] = folder.copy(itemKeys = merged)
+                showToast("Added ${resolveItemLabel(targetKey)} to ${folder.name}")
+            }
+            movingFolderId != null && targetFolderId != null -> {
+                val targetFolder = folders[targetFolderId] ?: return
+                val movingFolder = folders[movingFolderId] ?: return
+                val merged = (targetFolder.itemKeys + movingFolder.itemKeys)
+                    .distinct()
+                    .take(CrescentItemKeys.MAX_FOLDER_ITEMS)
+                folders[targetFolderId] = targetFolder.copy(itemKeys = merged)
+                folders.remove(movingFolderId)
+                showToast("Merged into ${targetFolder.name}")
+            }
+            else -> {
+                // Remove both apps from any previous drawer folders
+                folders.keys.toList().forEach { id ->
+                    val other = folders[id] ?: return@forEach
+                    val left = other.itemKeys.filterNot { it == movingKey || it == targetKey }
+                    if (left.size != other.itemKeys.size) {
+                        if (left.size <= 1) folders.remove(id) else folders[id] = other.copy(itemKeys = left)
+                    }
+                }
+                val newFolderId = "df_${UUID.randomUUID().toString().take(8)}"
+                folders[newFolderId] = HomeFolderData(
+                    id = newFolderId,
+                    name = "Folder",
+                    itemKeys = listOf(targetKey, movingKey).distinct(),
+                )
+                showToast("Created drawer folder")
+            }
+        }
+
+        _state.update { it.copy(settings = it.settings.copy(drawerFolders = folders)) }
+        viewModelScope.launch { prefsRepo.setDrawerFolders(folders) }
+    }
+
+    /** Removes an app from a Drawer Folder (auto-dissolves at <= 1 remaining item). */
+    fun removeAppFromDrawerFolder(folderId: String, itemKey: String) {
+        val folders = _state.value.settings.drawerFolders.toMutableMap()
+        val folder = folders[folderId] ?: return
+        val remaining = folder.itemKeys.filterNot { it == itemKey }
+        val nextOpen = if (remaining.size <= 1) {
+            folders.remove(folderId)
+            null
+        } else {
+            folders[folderId] = folder.copy(itemKeys = remaining)
+            folderId
+        }
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(drawerFolders = folders),
+                openFolderId = nextOpen,
+            )
+        }
+        viewModelScope.launch { prefsRepo.setDrawerFolders(folders) }
+        showToast("Moved ${resolveItemLabel(itemKey)} out to drawer")
+    }
+
+    /**
+     * Finds the best free slot on the active Home page (or creates a new page if full)
+     * and places an app or cloned drawer folder there. Returns (pageIndex, col, row) for
+     * the flying launch-to-Home animation.
+     */
+    fun sendDrawerItemToHome(itemKey: String): Triple<Int, Int, Int>? {
+        val pages = _state.value.settings.pages.toMutableList()
+        val homeFolders = _state.value.settings.folders.toMutableMap()
+        val drawerFolders = _state.value.settings.drawerFolders
+        val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
+        val activeIdx = _state.value.activePageIndex.coerceIn(0, pages.lastIndex)
+
+        val drawerFolderId = CrescentItemKeys.folderIdFromKey(itemKey)
+        val keyToPlace = if (drawerFolderId != null) {
+            val sourceFolder = drawerFolders[drawerFolderId] ?: return null
+            val clonedId = "f_${UUID.randomUUID().toString().take(8)}"
+            homeFolders[clonedId] = sourceFolder.copy(id = clonedId)
+            CrescentItemKeys.forFolder(clonedId)
+        } else {
+            itemKey
+        }
+
+        val targetPageIdx = findPageWithFreeSlot(pages, activeIdx, totalRows, totalCols)
+            ?: if (pages.size < CrescentItemKeys.MAX_PAGES) {
+                pages.add(HomePageData(id = "page_${UUID.randomUUID().toString().take(8)}"))
+                pages.lastIndex
+            } else {
+                showToast("All home pages are full")
+                return null
+            }
+
+        val slot = pages[targetPageIdx].findFirstFreeAppSlot(totalRows, totalCols) ?: return null
+        val (col, row) = CrescentItemKeys.slotToColRow(slot, totalCols)
+        pages[targetPageIdx] = pages[targetPageIdx].copy(
+            appSlots = pages[targetPageIdx].appSlots + (slot to keyToPlace),
+        )
+        persistPagesAndFolders(pages, homeFolders, nextActivePage = targetPageIdx)
+
+        val label = if (drawerFolderId != null) {
+            drawerFolders[drawerFolderId]?.name ?: "Folder"
+        } else {
+            resolveItemLabel(itemKey)
+        }
+        showToast("Sent $label to page ${targetPageIdx + 1}")
+        return Triple(targetPageIdx, col, row)
+    }
+
+    /**
+     * Merges an app at [fromSlot] onto another app or folder at [toSlot] on [pageIndex].
+     * - App + App -> creates a new Folder containing both
+     * - App + Folder -> adds App into the existing Folder
+     * - Folder + App -> adds App into the moving Folder and moves Folder to [toSlot]
+     * - Folder + Folder -> merges items into target Folder
+     */
+    fun createOrMergeFolder(pageIndex: Int, fromSlot: Int, toSlot: Int) {
+        if (fromSlot == toSlot) return
+        val pages = _state.value.settings.pages
+        val page = pages.getOrNull(pageIndex) ?: return
+        val movingKey = page.appSlots[fromSlot] ?: return
+        val targetKey = page.appSlots[toSlot] ?: return
+
+        val movingFolderId = CrescentItemKeys.folderIdFromKey(movingKey)
+        val targetFolderId = CrescentItemKeys.folderIdFromKey(targetKey)
+        val folders = _state.value.settings.folders.toMutableMap()
+        val slots = page.appSlots.toMutableMap()
+
+        when {
+            targetFolderId != null && movingFolderId == null -> {
+                val folder = folders[targetFolderId] ?: return
+                if (folder.itemKeys.size >= CrescentItemKeys.MAX_FOLDER_ITEMS && movingKey !in folder.itemKeys) {
+                    showToast("Folder is full (max ${CrescentItemKeys.MAX_FOLDER_ITEMS} apps)")
+                    return
+                }
+                val merged = (folder.itemKeys + movingKey).distinct()
+                folders[targetFolderId] = folder.copy(itemKeys = merged)
+                slots.remove(fromSlot)
+                showToast("Added ${resolveItemLabel(movingKey)} to ${folder.name}")
+            }
+            movingFolderId != null && targetFolderId == null -> {
+                val folder = folders[movingFolderId] ?: return
+                if (folder.itemKeys.size >= CrescentItemKeys.MAX_FOLDER_ITEMS && targetKey !in folder.itemKeys) {
+                    showToast("Folder is full (max ${CrescentItemKeys.MAX_FOLDER_ITEMS} apps)")
+                    return
+                }
+                val merged = (folder.itemKeys + targetKey).distinct()
+                folders[movingFolderId] = folder.copy(itemKeys = merged)
+                slots.remove(fromSlot)
+                slots[toSlot] = movingKey
+                showToast("Added ${resolveItemLabel(targetKey)} to ${folder.name}")
+            }
+            movingFolderId != null && targetFolderId != null -> {
+                val targetFolder = folders[targetFolderId] ?: return
+                val movingFolder = folders[movingFolderId] ?: return
+                val merged = (targetFolder.itemKeys + movingFolder.itemKeys)
+                    .distinct()
+                    .take(CrescentItemKeys.MAX_FOLDER_ITEMS)
+                folders[targetFolderId] = targetFolder.copy(itemKeys = merged)
+                folders.remove(movingFolderId)
+                slots.remove(fromSlot)
+                showToast("Merged into ${targetFolder.name}")
+            }
+            else -> {
+                val newFolderId = "f_${UUID.randomUUID().toString().take(8)}"
+                val newFolder = HomeFolderData(
+                    id = newFolderId,
+                    name = "Folder",
+                    itemKeys = listOf(targetKey, movingKey).distinct(),
+                )
+                folders[newFolderId] = newFolder
+                slots.remove(fromSlot)
+                slots[toSlot] = CrescentItemKeys.forFolder(newFolderId)
+                showToast("Created folder")
+            }
+        }
+
+        val updatedPages = pages.mapIndexed { idx, p ->
+            if (idx == pageIndex) p.copy(appSlots = slots) else p
+        }
+        persistPagesAndFolders(updatedPages, folders)
+    }
+
+    fun removeAppFromFolder(folderId: String, itemKey: String, moveToHome: Boolean) {
+        val pages = _state.value.settings.pages.toMutableList()
+        val folders = _state.value.settings.folders.toMutableMap()
+        val folder = folders[folderId] ?: return
+        val folderKey = CrescentItemKeys.forFolder(folderId)
+        val remaining = folder.itemKeys.filterNot { it == itemKey }
+        val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
+
+        val folderPageIdx = pages.indexOfFirst { it.appSlots.values.contains(folderKey) }
+        val folderSlot = if (folderPageIdx >= 0) {
+            pages[folderPageIdx].appSlots.entries.firstOrNull { it.value == folderKey }?.key
+        } else null
+
+        var nextOpenFolderId: String? = folderId
+
+        // Update or auto-dissolve folder if 0 or 1 item left
+        when {
+            remaining.isEmpty() -> {
+                folders.remove(folderId)
+                if (folderPageIdx >= 0 && folderSlot != null) {
+                    pages[folderPageIdx] = pages[folderPageIdx].copy(
+                        appSlots = pages[folderPageIdx].appSlots - folderSlot,
+                    )
+                }
+                nextOpenFolderId = null
+            }
+            remaining.size == 1 -> {
+                folders.remove(folderId)
+                if (folderPageIdx >= 0 && folderSlot != null) {
+                    pages[folderPageIdx] = pages[folderPageIdx].copy(
+                        appSlots = pages[folderPageIdx].appSlots + (folderSlot to remaining.first()),
+                    )
+                }
+                nextOpenFolderId = null
+            }
+            else -> {
+                folders[folderId] = folder.copy(itemKeys = remaining)
+            }
+        }
+
+        if (moveToHome) {
+            val preferredIdx = if (folderPageIdx >= 0) folderPageIdx else _state.value.activePageIndex.coerceIn(0, pages.lastIndex)
+            val freePageIdx = findPageWithFreeSlot(pages, preferredIdx, totalRows, totalCols)
+            if (freePageIdx != null) {
+                val slot = pages[freePageIdx].findFirstFreeAppSlot(totalRows, totalCols) ?: 0
+                pages[freePageIdx] = pages[freePageIdx].copy(
+                    appSlots = pages[freePageIdx].appSlots + (slot to itemKey),
+                )
+                showToast("Moved ${resolveItemLabel(itemKey)} to page ${freePageIdx + 1}")
+            } else if (pages.size < CrescentItemKeys.MAX_PAGES) {
+                pages.add(
+                    HomePageData(
+                        id = "page_${UUID.randomUUID().toString().take(8)}",
+                        appSlots = mapOf(0 to itemKey),
+                    )
+                )
+                showToast("Moved ${resolveItemLabel(itemKey)} to new page ${pages.size}")
+            } else {
+                showToast("No free space on home screen")
+            }
+        } else {
+            showToast("Removed ${resolveItemLabel(itemKey)} from folder")
+        }
+
+        _state.update { it.copy(openFolderId = nextOpenFolderId) }
+        persistPagesAndFolders(pages, folders)
+    }
+
+    /**
+     * Places an app or cloned drawer folder dragged directly from the App Drawer onto a Home page slot.
+     * Supports creating/merging folders if dropped and held over another app or folder.
+     */
+    fun placeAppFromDrawerOnHome(
+        itemKey: String,
+        pageIndex: Int,
+        targetCol: Int,
+        targetRow: Int,
+        mergeIntoFolder: Boolean,
+    ) {
+        val pages = _state.value.settings.pages.toMutableList()
+        val folders = _state.value.settings.folders.toMutableMap()
+        val drawerFolders = _state.value.settings.drawerFolders
+        val totalRows = _state.value.settings.gridRows
+        val totalCols = _state.value.settings.gridColumns
+        if (pageIndex !in pages.indices) return
+        val page = pages[pageIndex]
+        val clampedCol = targetCol.coerceIn(0, totalCols - 1)
+        val clampedRow = targetRow.coerceIn(0, totalRows - 1)
+        val targetSlot = CrescentItemKeys.colRowToSlot(clampedCol, clampedRow, totalCols)
+
+        val drawerFolderId = CrescentItemKeys.folderIdFromKey(itemKey)
+        val isMovingDrawerFolder = drawerFolderId != null
+        val sourceDrawerFolder = drawerFolderId?.let { drawerFolders[it] }
+        if (isMovingDrawerFolder && sourceDrawerFolder == null) return
+
+        val keyToPlace = if (isMovingDrawerFolder && sourceDrawerFolder != null) {
+            val clonedId = "f_${UUID.randomUUID().toString().take(8)}"
+            folders[clonedId] = sourceDrawerFolder.copy(id = clonedId)
+            CrescentItemKeys.forFolder(clonedId)
+        } else {
+            itemKey
+        }
+        val label = if (isMovingDrawerFolder && sourceDrawerFolder != null) {
+            sourceDrawerFolder.name
+        } else {
+            resolveItemLabel(itemKey)
+        }
+
+        // If hovering over a widget, fall back to first free slot on the page.
+        if (page.isCellOccupiedByWidget(clampedCol, clampedRow)) {
+            val freeSlot = page.findFirstFreeAppSlot(totalRows, totalCols)
+            if (freeSlot != null) {
+                pages[pageIndex] = page.copy(appSlots = page.appSlots + (freeSlot to keyToPlace))
+                persistPagesAndFolders(pages, folders, nextActivePage = pageIndex)
+                showToast("Added $label to page ${pageIndex + 1}")
+            } else {
+                showToast("Move the widget out of that spot first")
+            }
+            return
+        }
+
+        val occupant = page.appSlots[targetSlot]
+        if (occupant != null) {
+            val occupantFolderId = CrescentItemKeys.folderIdFromKey(occupant)
+            when {
+                occupantFolderId != null && !isMovingDrawerFolder -> {
+                    val folder = folders[occupantFolderId] ?: return
+                    if (itemKey in folder.itemKeys) {
+                        showToast("$label is already in ${folder.name}")
+                        return
+                    }
+                    if (folder.itemKeys.size >= CrescentItemKeys.MAX_FOLDER_ITEMS) {
+                        showToast("Folder is full (max ${CrescentItemKeys.MAX_FOLDER_ITEMS} apps)")
+                        return
+                    }
+                    folders[occupantFolderId] = folder.copy(itemKeys = folder.itemKeys + itemKey)
+                    persistPagesAndFolders(pages, folders, nextActivePage = pageIndex)
+                    showToast("Added $label to ${folder.name}")
+                    return
+                }
+                occupantFolderId != null && isMovingDrawerFolder && sourceDrawerFolder != null -> {
+                    val folder = folders[occupantFolderId] ?: return
+                    // Remove unused cloned id if merging into existing home folder
+                    CrescentItemKeys.folderIdFromKey(keyToPlace)?.let { folders.remove(it) }
+                    val merged = (folder.itemKeys + sourceDrawerFolder.itemKeys)
+                        .distinct()
+                        .take(CrescentItemKeys.MAX_FOLDER_ITEMS)
+                    folders[occupantFolderId] = folder.copy(itemKeys = merged)
+                    persistPagesAndFolders(pages, folders, nextActivePage = pageIndex)
+                    showToast("Merged $label into ${folder.name}")
+                    return
+                }
+                mergeIntoFolder && !isMovingDrawerFolder && occupant != itemKey -> {
+                    val newFolderId = "f_${UUID.randomUUID().toString().take(8)}"
+                    folders[newFolderId] = HomeFolderData(
+                        id = newFolderId,
+                        name = "Folder",
+                        itemKeys = listOf(occupant, itemKey),
+                    )
+                    pages[pageIndex] = page.copy(
+                        appSlots = page.appSlots + (targetSlot to CrescentItemKeys.forFolder(newFolderId)),
+                    )
+                    persistPagesAndFolders(pages, folders, nextActivePage = pageIndex)
+                    showToast("Created folder")
+                    return
+                }
+                else -> {
+                    val freeSlot = page.findFirstFreeAppSlot(totalRows, totalCols)
+                    if (freeSlot != null) {
+                        pages[pageIndex] = page.copy(appSlots = page.appSlots + (freeSlot to keyToPlace))
+                        persistPagesAndFolders(pages, folders, nextActivePage = pageIndex)
+                        showToast("Added $label to page ${pageIndex + 1}")
+                    } else if (pages.size < CrescentItemKeys.MAX_PAGES) {
+                        pages.add(
+                            HomePageData(
+                                id = "page_${UUID.randomUUID().toString().take(8)}",
+                                appSlots = mapOf(0 to keyToPlace),
+                            )
+                        )
+                        persistPagesAndFolders(pages, folders, nextActivePage = pages.lastIndex)
+                        showToast("Added $label to new page ${pages.size}")
+                    } else {
+                        showToast("Page ${pageIndex + 1} is full")
+                    }
+                    return
+                }
+            }
+        }
+
+        pages[pageIndex] = page.copy(appSlots = page.appSlots + (targetSlot to keyToPlace))
+        persistPagesAndFolders(pages, folders, nextActivePage = pageIndex)
+        showToast("Added $label to page ${pageIndex + 1}")
+    }
+
+    /** Creates an empty new home page (if under MAX_PAGES) and returns its index, or null. */
+    fun createNewPageForDrag(): Int? {
+        val pages = _state.value.settings.pages
+        if (pages.size >= CrescentItemKeys.MAX_PAGES) {
+            showToast("Maximum of ${CrescentItemKeys.MAX_PAGES} home pages")
+            return null
+        }
+        val newPage = HomePageData(id = "page_${UUID.randomUUID().toString().take(8)}")
+        val updated = pages + newPage
+        persistPages(updated, nextActivePage = updated.lastIndex)
+        showToast("Created page ${updated.size}")
+        return updated.lastIndex
+    }
+
+    /** Adds an app directly to the Bottom Bar from drag-and-drop without going through menus. */
+    fun addAppToDockDirect(itemKey: String) {
+        if (CrescentItemKeys.isFolderKey(itemKey)) {
+            showToast("Folders stay on the home grid")
+            return
+        }
+        val current = _state.value.settings.dockKeys
+        val label = resolveItemLabel(itemKey)
+        if (itemKey in current) {
+            showToast("$label is already in the bottom bar")
+            return
+        }
+        if (current.size >= CrescentItemKeys.MAX_DOCK_ITEMS) {
+            showToast("Bottom bar is full (max ${CrescentItemKeys.MAX_DOCK_ITEMS} items)")
+            return
+        }
+        val updated = current + itemKey
+        _state.update { it.copy(settings = it.settings.copy(dockKeys = updated), selectedActionItemKey = null) }
+        viewModelScope.launch { prefsRepo.setDockKeys(updated) }
+        showToast("Added $label to bottom bar")
     }
 
     /** Moves an app to an adjacent page (delta = -1 or +1), creating a page if moving right off the end. */
@@ -604,6 +1103,21 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsRepo.setPages(updated) }
     }
 
+    private fun persistPagesAndFolders(
+        updatedPages: List<HomePageData>,
+        updatedFolders: Map<String, HomeFolderData>,
+        nextActivePage: Int? = null,
+    ) {
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(pages = updatedPages, folders = updatedFolders),
+                activePageIndex = nextActivePage?.coerceIn(0, updatedPages.lastIndex) ?: it.activePageIndex.coerceIn(0, updatedPages.lastIndex),
+                selectedActionItemKey = null,
+            )
+        }
+        viewModelScope.launch { prefsRepo.setPagesAndFolders(updatedPages, updatedFolders) }
+    }
+
     private fun findPageWithFreeSlot(pages: List<HomePageData>, preferredIdx: Int, totalRows: Int, totalCols: Int): Int? {
         if (pages[preferredIdx].findFirstFreeAppSlot(totalRows, totalCols) != null) return preferredIdx
         return pages.indexOfFirst { it.findFirstFreeAppSlot(totalRows, totalCols) != null }.takeIf { it >= 0 }
@@ -644,8 +1158,15 @@ class CrescentViewModel(application: Application) : AndroidViewModel(application
         CrescentItemKeys.SETTINGS -> "Settings"
         CrescentItemKeys.STOCK_OS -> "Stock OS"
         else -> {
-            val pkg = CrescentItemKeys.packageFromKey(itemKey)
-            _state.value.installedApps.firstOrNull { it.packageName == pkg }?.label ?: "App"
+            val folderId = CrescentItemKeys.folderIdFromKey(itemKey)
+            if (folderId != null) {
+                _state.value.settings.folders[folderId]?.name
+                    ?: _state.value.settings.drawerFolders[folderId]?.name
+                    ?: "Folder"
+            } else {
+                val pkg = CrescentItemKeys.packageFromKey(itemKey)
+                _state.value.installedApps.firstOrNull { it.packageName == pkg }?.label ?: "App"
+            }
         }
     }
 

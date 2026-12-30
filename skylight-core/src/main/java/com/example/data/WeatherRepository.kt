@@ -3,6 +3,7 @@ package com.example.data
 import com.example.model.AirQualitySnapshot
 import com.example.model.CityWeatherBundle
 import com.example.model.DailyForecast
+import com.example.model.EnsembleModelSource
 import com.example.model.HourlyForecastPoint
 import com.example.model.MoonPhaseInfo
 import com.example.model.SavedCity
@@ -58,7 +59,10 @@ class WeatherRepository {
         .build()
         .create(OpenMeteoGeocodingService::class.java)
 
-    suspend fun fetchCityWeather(city: SavedCity): CityWeatherBundle = withContext(Dispatchers.IO) {
+    suspend fun fetchCityWeather(
+        city: SavedCity,
+        modelSource: EnsembleModelSource = EnsembleModelSource.GFS,
+    ): CityWeatherBundle = withContext(Dispatchers.IO) {
         coroutineScope {
             val forecastDeferred = async {
                 forecastService.getForecast(latitude = city.latitude, longitude = city.longitude)
@@ -68,11 +72,34 @@ class WeatherRepository {
                     airQualityService.getAirQuality(latitude = city.latitude, longitude = city.longitude)
                 }.getOrNull()
             }
+            val ensembleDeferred = async {
+                ForecastCertaintyAnalyzer.fetchEnsembleSpread(
+                    okHttp = okHttp,
+                    latitude = city.latitude,
+                    longitude = city.longitude,
+                    forecastDays = 10,
+                    modelSource = modelSource,
+                )
+            }
 
             val forecast = forecastDeferred.await()
             val air = airDeferred.await()
-            mapResponseToBundle(city, forecast, air)
+            val ensemble = ensembleDeferred.await()
+            mapResponseToBundle(city, forecast, air, ensemble, modelSource)
         }
+    }
+
+    suspend fun fetchEnsembleSpread(
+        city: SavedCity,
+        modelSource: EnsembleModelSource,
+    ): ForecastCertaintyAnalyzer.EnsembleDailySpread? = withContext(Dispatchers.IO) {
+        ForecastCertaintyAnalyzer.fetchEnsembleSpread(
+            okHttp = okHttp,
+            latitude = city.latitude,
+            longitude = city.longitude,
+            forecastDays = 10,
+            modelSource = modelSource,
+        )
     }
 
     suspend fun searchCities(query: String): List<SavedCity> = withContext(Dispatchers.IO) {
@@ -145,6 +172,8 @@ class WeatherRepository {
         city: SavedCity,
         forecast: OpenMeteoForecastResponse,
         air: AirQualityResponse?,
+        ensemble: ForecastCertaintyAnalyzer.EnsembleDailySpread?,
+        modelSource: EnsembleModelSource = EnsembleModelSource.GFS,
     ): CityWeatherBundle {
         val current = forecast.current ?: CurrentWeatherDto()
         val hourly = forecast.hourly ?: HourlyWeatherDto()
@@ -183,6 +212,9 @@ class WeatherRepository {
                 visibilityMeters = hourly.visibility.getOrNull(idx) ?: current.visibility,
                 cloudCoverPercent = hourly.cloudCover.getOrNull(idx) ?: current.cloudCover,
                 usAqi = aqiHourlyMap[iso],
+                rainMm = hourly.rain.getOrNull(idx) ?: 0.0,
+                showersMm = hourly.showers.getOrNull(idx) ?: 0.0,
+                snowfallCm = hourly.snowfall.getOrNull(idx) ?: 0.0,
             )
         }
 
@@ -275,11 +307,21 @@ class WeatherRepository {
                 pressureMinHpa = pMin,
                 pressureMaxHpa = pMax,
                 hourlyBreakdown = dayHours,
+                rainSumMm = daily.rainSum.getOrNull(idx) ?: 0.0,
+                showersSumMm = daily.showersSum.getOrNull(idx) ?: 0.0,
+                snowfallSumCm = daily.snowfallSum.getOrNull(idx) ?: 0.0,
+                precipHours = daily.precipitationHours.getOrNull(idx) ?: 0.0,
             )
         }
 
-        val weekMin = tenDays.minOfOrNull { it.tempMinC } ?: current.temperature2m
-        val weekMax = tenDays.maxOfOrNull { it.tempMaxC } ?: current.temperature2m
+        val (enrichedTenDays, outlook) = ForecastCertaintyAnalyzer.enrichDaysAndBuildOutlook(
+            days = tenDays,
+            ensemble = ensemble,
+            modelSource = modelSource,
+        )
+
+        val weekMin = enrichedTenDays.minOfOrNull { it.tempMinC } ?: current.temperature2m
+        val weekMax = enrichedTenDays.maxOfOrNull { it.tempMaxC } ?: current.temperature2m
 
         val aqiSnapshot = air?.current?.usAqi?.let { aqi ->
             val (cat, adv) = aqiCategoryAndAdvice(aqi)
@@ -325,10 +367,11 @@ class WeatherRepository {
             weekMinTempC = weekMin,
             weekMaxTempC = weekMax,
             hourlyNext24 = next24,
-            dailyTenDays = tenDays,
+            dailyTenDays = enrichedTenDays,
             airQuality = aqiSnapshot,
             moonPhase = computeMoonPhase(),
             fetchedAtMillis = System.currentTimeMillis(),
+            outlook = outlook,
         )
     }
 

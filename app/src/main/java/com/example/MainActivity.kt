@@ -19,34 +19,56 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import com.example.launcher.CrescentWidgetHostManager
 import com.example.model.CrescentItemKeys
 import com.example.model.CrescentOverlay
 import com.example.model.SystemWidgetProviderInfo
+import com.example.ui.components.AnimatedCrescentFolderOverlay
+import com.example.ui.components.CrescentCrossLayerDragState
+import com.example.ui.components.CrescentFolderIcon
+import com.example.ui.components.CrescentItemIcon
 import com.example.ui.components.CrescentMotion
+import com.example.ui.components.SendToHomeFlight
+import com.example.ui.components.SendToHomeFlightOverlay
+import com.example.ui.components.resolveCrescentItem
 import com.example.ui.screens.CrescentAppDrawerSheet
 import com.example.ui.screens.CrescentEditDockSheet
 import com.example.ui.screens.CrescentHomeScreen
@@ -57,7 +79,9 @@ import com.example.ui.screens.CrescentSettingsSheet
 import com.example.ui.screens.CrescentTourOverlay
 import com.example.ui.screens.CrescentWidgetPickerSheet
 import com.example.ui.theme.OnSkyPrimary
+import com.example.ui.theme.RainBlue
 import com.example.ui.theme.SkylightTheme
+import com.example.ui.theme.SolarAmber
 import com.example.viewmodel.CrescentViewModel
 
 /**
@@ -194,8 +218,27 @@ private fun CrescentRoot(
     val view = LocalView.current
     val context = LocalContext.current
     val activity = context as? Activity
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val edgeZonePx = with(density) { 36.dp.toPx() }
+    val crossDrag = remember { CrescentCrossLayerDragState() }
 
     val coroutineScope = rememberCoroutineScope()
+
+    // Auto-clear brief arrival glow ring after a flying app/folder lands on its Home cell
+    LaunchedEffect(crossDrag.landedPulseCell) {
+        if (crossDrag.landedPulseCell != null) {
+            delay(760L)
+            crossDrag.landedPulseCell = null
+        }
+    }
+
+    // Slide-and-hold folder creation/merge dwell disabled while drawer stays visible
+    LaunchedEffect(crossDrag.isActive, crossDrag.isHoveringSendToHomeTop, crossDrag.isHoveringDock) {
+        if (crossDrag.isHoveringSendToHomeTop || crossDrag.isHoveringDock || !crossDrag.isActive) {
+            crossDrag.isFolderMergeArmed = false
+        }
+    }
 
     val homeRoleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -244,6 +287,11 @@ private fun CrescentRoot(
     }
 
     fun launchItemByKey(itemKey: String) {
+        val folderId = CrescentItemKeys.folderIdFromKey(itemKey)
+        if (folderId != null) {
+            viewModel.openFolder(folderId)
+            return
+        }
         when (itemKey) {
             CrescentItemKeys.SKYLIGHT -> {
                 viewModel.closeOverlay()
@@ -272,6 +320,7 @@ private fun CrescentRoot(
             CrescentHomeScreen(
                 state = state,
                 widgetHostManager = viewModel.widgetHostManager,
+                crossDrag = crossDrag,
                 onPageChanged = viewModel::setActivePageIndex,
                 onTogglePulsePill = viewModel::togglePulsePill,
                 onToggleHomeEditMode = viewModel::setHomeEditMode,
@@ -279,6 +328,7 @@ private fun CrescentRoot(
                 onOpenWidgetPicker = { viewModel.openOverlay(CrescentOverlay.ADD_WIDGET) },
                 onAddPage = viewModel::addHomePage,
                 onRemoveCurrentPage = viewModel::removeCurrentHomePage,
+                onCreateNewPageForDrag = viewModel::createNewPageForDrag,
                 onOpenAppDrawer = { viewModel.openOverlay(CrescentOverlay.APP_DRAWER) },
                 onOpenQuickShade = { viewModel.openOverlay(CrescentOverlay.QUICK_SHADE) },
                 onOpenSettings = { viewModel.openOverlay(CrescentOverlay.SETTINGS) },
@@ -290,14 +340,18 @@ private fun CrescentRoot(
                 onMoveWidgetToGrid = viewModel::moveWidgetToGrid,
                 onMoveWidgetPage = viewModel::moveWidgetToAdjacentPage,
                 onMoveAppSlot = viewModel::moveAppSlot,
+                onMoveAppToAdjacentPage = viewModel::moveAppToAdjacentPage,
+                onCreateOrMergeFolder = viewModel::createOrMergeFolder,
+                onOpenFolder = { folderId -> viewModel.openFolder(folderId, isDrawer = false) },
+                onAddAppToDockDirect = viewModel::addAppToDockDirect,
                 onLaunchItem = ::launchItemByKey,
                 onItemLongPress = viewModel::openItemActions,
                 onEditDock = { viewModel.openOverlay(CrescentOverlay.EDIT_DOCK) },
             )
 
-            // Frosted App Drawer
+            // Frosted App Drawer (kept mounted while crossDrag.isActive so drag gesture persists across drop)
             AnimatedVisibility(
-                visible = state.activeOverlay == CrescentOverlay.APP_DRAWER,
+                visible = state.activeOverlay == CrescentOverlay.APP_DRAWER || crossDrag.isActive,
                 enter = fadeIn(CrescentMotion.fadeSpec(220)) +
                     slideInVertically(CrescentMotion.fluidSpring()) { it / 4 } +
                     scaleIn(initialScale = 0.94f, animationSpec = CrescentMotion.fluidSpring()),
@@ -307,11 +361,73 @@ private fun CrescentRoot(
             ) {
                 CrescentAppDrawerSheet(
                     state = state,
+                    crossDrag = crossDrag,
                     onSearchChange = viewModel::updateAppSearchQuery,
                     onToggleEditMode = viewModel::toggleDrawerEditMode,
                     onLaunchItem = ::launchItemByKey,
+                    onOpenDrawerFolder = { folderId -> viewModel.openFolder(folderId, isDrawer = true) },
                     onToggleHomeItem = viewModel::toggleHomeScreenItem,
                     onItemLongPress = viewModel::openItemActions,
+                    onStartDrawerDrag = { key, rootOffset ->
+                        crossDrag.startFromDrawer(key, rootOffset)
+                        crossDrag.updatePointer(
+                            rootOffset = rootOffset,
+                            gridCols = state.settings.gridColumns,
+                            gridRows = state.settings.gridRows,
+                            edgeZonePx = edgeZonePx,
+                            currentPage = state.activePageIndex,
+                            pageCount = state.settings.pages.size,
+                            maxPages = CrescentItemKeys.MAX_PAGES,
+                        )
+                    },
+                    onUpdateDrawerDrag = { rootOffset ->
+                        crossDrag.updatePointer(
+                            rootOffset = rootOffset,
+                            gridCols = state.settings.gridColumns,
+                            gridRows = state.settings.gridRows,
+                            edgeZonePx = edgeZonePx,
+                            currentPage = state.activePageIndex,
+                            pageCount = state.settings.pages.size,
+                            maxPages = CrescentItemKeys.MAX_PAGES,
+                        )
+                    },
+                    onEndDrawerDrag = { key, movedDistancePx, mergeTargetKey, sendToHomeTop ->
+                        val releaseOffset = crossDrag.pointerInRoot
+                        val droppedOnDock = crossDrag.isHoveringDock
+                        crossDrag.end()
+                        when {
+                            movedDistancePx < 20f -> {
+                                val fId = CrescentItemKeys.folderIdFromKey(key)
+                                if (fId != null) viewModel.openFolder(fId, isDrawer = true)
+                                else viewModel.openItemActions(key)
+                            }
+                            sendToHomeTop -> {
+                                val folderSnapshot = CrescentItemKeys.folderIdFromKey(key)
+                                    ?.let { state.settings.drawerFolders[it] }
+                                val target = viewModel.sendDrawerItemToHome(key)
+                                if (target != null) {
+                                    viewModel.closeOverlay()
+                                    crossDrag.activeFlight = SendToHomeFlight(
+                                        id = System.nanoTime(),
+                                        itemKey = key,
+                                        folderSnapshot = folderSnapshot,
+                                        startRootOffset = releaseOffset,
+                                        targetPageIndex = target.first,
+                                        targetCol = target.second,
+                                        targetRow = target.third,
+                                    )
+                                }
+                            }
+                            mergeTargetKey != null -> {
+                                viewModel.createOrMergeDrawerFolder(key, mergeTargetKey)
+                            }
+                            droppedOnDock -> {
+                                viewModel.addAppToDockDirect(key)
+                                viewModel.closeOverlay()
+                            }
+                        }
+                    },
+                    onCancelDrawerDrag = { crossDrag.end() },
                     onClose = viewModel::closeOverlay,
                 )
             }
@@ -465,6 +581,123 @@ private fun CrescentRoot(
                         onDismiss = viewModel::closeItemActions,
                     )
                 }
+            }
+
+            // Origin-anchored fluid glass spring Folder Modal (Home & App Drawer folders)
+            AnimatedCrescentFolderOverlay(
+                state = state,
+                crossDrag = crossDrag,
+                onLaunchItem = ::launchItemByKey,
+                onRenameFolder = { folderId, newName, isDrawer ->
+                    viewModel.renameFolder(folderId, newName, isDrawer = isDrawer)
+                },
+                onMoveAppOut = { folderId, itemKey, isDrawer ->
+                    if (isDrawer) viewModel.removeAppFromDrawerFolder(folderId, itemKey)
+                    else viewModel.removeAppFromFolder(folderId, itemKey, moveToHome = true)
+                },
+                onRemoveAppFromFolder = { folderId, itemKey, isDrawer ->
+                    if (isDrawer) viewModel.removeAppFromDrawerFolder(folderId, itemKey)
+                    else viewModel.removeAppFromFolder(folderId, itemKey, moveToHome = false)
+                },
+                onSendItemToHome = { itemKey, startCenter ->
+                    val target = viewModel.sendDrawerItemToHome(itemKey)
+                    if (target != null) {
+                        viewModel.closeOverlay()
+                        crossDrag.activeFlight = SendToHomeFlight(
+                            id = System.nanoTime(),
+                            itemKey = itemKey,
+                            folderSnapshot = null,
+                            startRootOffset = startCenter,
+                            targetPageIndex = target.first,
+                            targetCol = target.second,
+                            targetRow = target.third,
+                        )
+                    }
+                },
+                onClose = viewModel::closeFolder,
+            )
+
+            // Floating drag ghost when dragging an app or folder inside/out of the App Drawer
+            val ghostKey = crossDrag.itemKey
+            if (crossDrag.isActive && ghostKey != null) {
+                val ghostFolder = CrescentItemKeys.folderIdFromKey(ghostKey)
+                    ?.let { state.settings.drawerFolders[it] }
+                val ghostItem = if (ghostFolder == null) resolveCrescentItem(ghostKey, state.installedApps) else null
+                if (ghostFolder != null || ghostItem != null) {
+                    val iconHalfPx = with(density) { 28.dp.toPx() }
+                    val ghostBadgeText = when {
+                        crossDrag.isHoveringSendToHomeTop -> "Send to Home"
+                        crossDrag.isHoveringDock -> "Bottom Bar"
+                        else -> null
+                    }
+                    val badgeColor = if (crossDrag.isHoveringSendToHomeTop) SolarAmber else RainBlue
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .zIndex(50f)
+                            .offset {
+                                IntOffset(
+                                    x = (crossDrag.pointerInRoot.x - iconHalfPx).roundToInt(),
+                                    y = (crossDrag.pointerInRoot.y - iconHalfPx - 24f).roundToInt(),
+                                )
+                            }
+                            .graphicsLayer {
+                                scaleX = if (crossDrag.isHoveringSendToHomeTop) 1.24f else 1.14f
+                                scaleY = if (crossDrag.isHoveringSendToHomeTop) 1.24f else 1.14f
+                                shadowElevation = 18f
+                            },
+                    ) {
+                        if (ghostBadgeText != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0xEE08142A))
+                                    .border(1.dp, badgeColor, CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = ghostBadgeText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = badgeColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        if (ghostFolder != null) {
+                            CrescentFolderIcon(
+                                folder = ghostFolder,
+                                installedApps = state.installedApps,
+                                size = 56.dp,
+                                cornerRadius = 15.dp,
+                            )
+                        } else if (ghostItem != null) {
+                            CrescentItemIcon(
+                                item = ghostItem,
+                                size = 56.dp,
+                                cornerRadius = 15.dp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Curved flight animation sending an app or folder from the App Drawer onto the Home Screen
+            val activeFlight = crossDrag.activeFlight
+            if (activeFlight != null) {
+                SendToHomeFlightOverlay(
+                    flight = activeFlight,
+                    state = state,
+                    crossDrag = crossDrag,
+                    onFlightLanded = { landed ->
+                        crossDrag.activeFlight = null
+                        crossDrag.landedPulseCell = "${landed.targetPageIndex}:${landed.targetCol}:${landed.targetRow}"
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                )
             }
 
             // First-launch guided tour

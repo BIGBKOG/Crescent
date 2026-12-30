@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -12,6 +13,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -55,10 +57,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NoteAdd
@@ -81,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -89,9 +96,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -110,6 +121,8 @@ import com.example.launcher.CrescentWidgetHostManager
 import com.example.model.CrescentItemKeys
 import com.example.model.CrescentUiState
 import com.example.model.HomePageData
+import com.example.ui.components.CrescentCrossLayerDragState
+import com.example.ui.components.CrescentFolderIcon
 import com.example.ui.components.CrescentHomeWidgetCard
 import com.example.ui.components.CrescentItemIcon
 import com.example.ui.components.CrescentMotion
@@ -133,6 +146,7 @@ import kotlin.math.roundToInt
 fun CrescentHomeScreen(
     state: CrescentUiState,
     widgetHostManager: CrescentWidgetHostManager,
+    crossDrag: CrescentCrossLayerDragState,
     onPageChanged: (Int) -> Unit,
     onTogglePulsePill: () -> Unit,
     onToggleHomeEditMode: (Boolean) -> Unit,
@@ -140,6 +154,7 @@ fun CrescentHomeScreen(
     onOpenWidgetPicker: () -> Unit,
     onAddPage: () -> Unit,
     onRemoveCurrentPage: () -> Unit,
+    onCreateNewPageForDrag: () -> Int?,
     onOpenAppDrawer: () -> Unit,
     onOpenQuickShade: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -151,6 +166,10 @@ fun CrescentHomeScreen(
     onMoveWidgetToGrid: (Int, String, Int, Int) -> Unit,
     onMoveWidgetPage: (Int, String, Int) -> Unit,
     onMoveAppSlot: (Int, Int, Int) -> Unit,
+    onMoveAppToAdjacentPage: (String, Int) -> Unit,
+    onCreateOrMergeFolder: (Int, Int, Int) -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onAddAppToDockDirect: (String) -> Unit,
     onLaunchItem: (String) -> Unit,
     onItemLongPress: (String) -> Unit,
     onEditDock: () -> Unit,
@@ -158,10 +177,15 @@ fun CrescentHomeScreen(
 ) {
     val s = state.settings
     val pages = s.pages.ifEmpty { listOf(HomePageData(id = "page_1")) }
+    val haptic = LocalHapticFeedback.current
     val pagerState = rememberPagerState(
         initialPage = state.activePageIndex.coerceIn(0, pages.lastIndex),
         pageCount = { pages.size },
     )
+
+    var localHomeEdgeDir by remember { mutableIntStateOf(0) }
+    var localHomeEdgeCreatesPage by remember { mutableStateOf(false) }
+    var localHomeHoverDock by remember { mutableStateOf(false) }
 
     LaunchedEffect(pagerState.currentPage) {
         onPageChanged(pagerState.currentPage)
@@ -184,6 +208,9 @@ fun CrescentHomeScreen(
             .filter { it != CrescentItemKeys.STOCK_OS || s.showStockOsShortcut }
             .mapNotNull { resolveCrescentItem(it, state.installedApps) }
     }
+    val dockDropActive = crossDrag.isHoveringDock || localHomeHoverDock
+    val activeEdgeDir = localHomeEdgeDir
+    val activeEdgeCreatesPage = localHomeEdgeCreatesPage
 
     val wallpaperPreviewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.img_crescent_wallpaper_1798427472727)
@@ -193,6 +220,7 @@ fun CrescentHomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF060C1C))
+            .onGloballyPositioned { coords -> crossDrag.rootSize = coords.size }
             .pointerInput(state.isHomeEditMode) {
                 if (!state.isHomeEditMode) {
                     detectVerticalDragGestures(
@@ -372,8 +400,11 @@ fun CrescentHomeScreen(
                         UnifiedHomeGrid(
                             page = page,
                             pageIndex = pageIndex,
+                            pageCount = pages.size,
+                            isActivePage = pageIndex == pagerState.currentPage,
                             state = state,
                             widgetHostManager = widgetHostManager,
+                            crossDrag = crossDrag,
                             isEditMode = state.isHomeEditMode,
                             onOpenSearch = onOpenAppDrawer,
                             onToggleTorch = onToggleTorch,
@@ -390,6 +421,15 @@ fun CrescentHomeScreen(
                             },
                             onMoveWidgetPage = { wId, delta -> onMoveWidgetPage(pageIndex, wId, delta) },
                             onMoveAppSlot = { from, to -> onMoveAppSlot(pageIndex, from, to) },
+                            onMoveAppToAdjacentPage = onMoveAppToAdjacentPage,
+                            onCreateOrMergeFolder = { from, to -> onCreateOrMergeFolder(pageIndex, from, to) },
+                            onOpenFolder = onOpenFolder,
+                            onAddAppToDockDirect = onAddAppToDockDirect,
+                            onLocalEdgeStateChange = { dir, creates ->
+                                localHomeEdgeDir = dir
+                                localHomeEdgeCreatesPage = creates
+                            },
+                            onLocalHoverDockChange = { hovering -> localHomeHoverDock = hovering },
                             onLaunchItem = onLaunchItem,
                             onItemLongPress = onItemLongPress,
                             modifier = Modifier
@@ -470,6 +510,29 @@ fun CrescentHomeScreen(
                     }
                 }
 
+                // Drop hint pill floating right above Bottom Bar during drag
+                AnimatedVisibility(
+                    visible = dockDropActive,
+                    enter = fadeIn(CrescentMotion.fadeSpec(150)) + scaleIn(initialScale = 0.85f),
+                    exit = fadeOut(CrescentMotion.fadeSpec(120)) + scaleOut(targetScale = 0.85f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xE608142A))
+                            .border(1.dp, RainBlue, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "Drop in Bottom Bar",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = RainBlue,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
+                }
+
                 // Customizable Frosted Bottom Bar
                 val dockCorner by animateDpAsState(
                     targetValue = s.glassCornerDp.dp,
@@ -481,6 +544,16 @@ fun CrescentHomeScreen(
                     animationSpec = CrescentMotion.dpSpring(),
                     label = "dock_icon_size",
                 )
+                val dockBorderColor by animateColorAsState(
+                    targetValue = if (dockDropActive) RainBlue else Color.Transparent,
+                    animationSpec = CrescentMotion.fadeSpec(150),
+                    label = "dock_drop_border",
+                )
+                val dockScale by animateFloatAsState(
+                    targetValue = if (dockDropActive) 1.035f else 1f,
+                    animationSpec = CrescentMotion.snappySpring(),
+                    label = "dock_drop_scale",
+                )
                 LiquidGlassSurface(
                     frostedEnabled = s.frostedEnabled,
                     blurDp = s.glassBlurDp,
@@ -488,9 +561,19 @@ fun CrescentHomeScreen(
                     tiltY = state.tiltY,
                     gyroEnabled = s.gyroPhysicsEnabled,
                     cornerRadius = dockCorner,
-                    baseAlpha = 0.36f,
+                    baseAlpha = if (dockDropActive) 0.52f else 0.36f,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { coords -> crossDrag.dockBounds = coords.boundsInRoot() }
+                        .graphicsLayer {
+                            scaleX = dockScale
+                            scaleY = dockScale
+                        }
+                        .border(
+                            width = if (dockDropActive) 2.dp else 0.dp,
+                            color = dockBorderColor,
+                            shape = RoundedCornerShape(dockCorner),
+                        )
                         .animateContentSize(animationSpec = CrescentMotion.fluidSpring())
                         .combinedClickable(
                             onClick = { if (dockItems.isEmpty()) onEditDock() },
@@ -555,6 +638,77 @@ fun CrescentHomeScreen(
                 }
             }
         }
+
+        // Edge-drag glowing page-switch / "+ New Page" indicators on screen sides
+        AnimatedVisibility(
+            visible = activeEdgeDir < 0,
+            enter = fadeIn(CrescentMotion.fadeSpec(140)),
+            exit = fadeOut(CrescentMotion.fadeSpec(120)),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 6.dp)
+                .zIndex(25f),
+        ) {
+            EdgePageIndicatorPill(
+                label = "Page ${pagerState.currentPage.coerceAtLeast(1)}",
+                isLeft = true,
+                createsNewPage = false,
+            )
+        }
+        AnimatedVisibility(
+            visible = activeEdgeDir > 0,
+            enter = fadeIn(CrescentMotion.fadeSpec(140)),
+            exit = fadeOut(CrescentMotion.fadeSpec(120)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp)
+                .zIndex(25f),
+        ) {
+            EdgePageIndicatorPill(
+                label = if (activeEdgeCreatesPage) "New Page" else "Page ${(pagerState.currentPage + 2).coerceAtMost(pages.size)}",
+                isLeft = false,
+                createsNewPage = activeEdgeCreatesPage,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EdgePageIndicatorPill(
+    label: String,
+    isLeft: Boolean,
+    createsNewPage: Boolean,
+) {
+    val accent = if (createsNewPage) SolarAmber else RainBlue
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xE0071226))
+            .border(1.5.dp, accent, RoundedCornerShape(22.dp))
+            .padding(horizontal = 8.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = when {
+                createsNewPage -> Icons.Rounded.Add
+                isLeft -> Icons.AutoMirrored.Rounded.KeyboardArrowLeft
+                else -> Icons.AutoMirrored.Rounded.KeyboardArrowRight
+            },
+            contentDescription = label,
+            tint = accent,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = OnSkyPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
     }
 }
 
@@ -904,8 +1058,11 @@ private fun PulsePillHeader(
 private fun UnifiedHomeGrid(
     page: HomePageData,
     pageIndex: Int,
+    pageCount: Int,
+    isActivePage: Boolean,
     state: CrescentUiState,
     widgetHostManager: CrescentWidgetHostManager,
+    crossDrag: CrescentCrossLayerDragState,
     isEditMode: Boolean,
     onOpenSearch: () -> Unit,
     onToggleTorch: () -> Unit,
@@ -918,6 +1075,12 @@ private fun UnifiedHomeGrid(
     onMoveWidgetToGrid: (String, Int, Int) -> Unit,
     onMoveWidgetPage: (String, Int) -> Unit,
     onMoveAppSlot: (Int, Int) -> Unit,
+    onMoveAppToAdjacentPage: (String, Int) -> Unit,
+    onCreateOrMergeFolder: (Int, Int) -> Unit,
+    onOpenFolder: (String) -> Unit,
+    onAddAppToDockDirect: (String) -> Unit,
+    onLocalEdgeStateChange: (Int, Boolean) -> Unit,
+    onLocalHoverDockChange: (Boolean) -> Unit,
     onLaunchItem: (String) -> Unit,
     onItemLongPress: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -925,16 +1088,40 @@ private fun UnifiedHomeGrid(
     val cols = state.settings.gridColumns
     val totalRows = state.settings.gridRows
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val edgeZonePx = with(density) { 36.dp.toPx() }
 
     val latestPage by rememberUpdatedState(page)
     val latestTotalRows by rememberUpdatedState(totalRows)
     val latestCols by rememberUpdatedState(cols)
+    val latestPageCount by rememberUpdatedState(pageCount)
+    val latestRootWidth by rememberUpdatedState(crossDrag.rootSize.width.toFloat())
+    val latestDockBounds by rememberUpdatedState(crossDrag.dockBounds)
 
+    var gridRootBounds by remember { mutableStateOf(Rect.Zero) }
     var draggingAppSlot by remember { mutableIntStateOf(-1) }
+    var draggingAppKey by remember { mutableStateOf<String?>(null) }
     var draggingWidgetId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var dragTouchStartInItem by remember { mutableStateOf(Offset.Zero) }
     var hoverCol by remember { mutableIntStateOf(-1) }
     var hoverRow by remember { mutableIntStateOf(-1) }
+    var localFolderMergeArmed by remember { mutableStateOf(false) }
+    var localHoverDock by remember { mutableStateOf(false) }
+    var localEdgeDir by remember { mutableIntStateOf(0) }
+    var localEdgeCreatesPage by remember { mutableStateOf(false) }
+
+    // Tactile spring bounce & velocity tilt driven by grid-cell crossings
+    val cellCrossBounce = remember { Animatable(1f) }
+    var lastBouncedCol by remember { mutableIntStateOf(-1) }
+    var lastBouncedRow by remember { mutableIntStateOf(-1) }
+    var dragTiltTarget by remember { mutableFloatStateOf(0f) }
+    val smoothDragTilt by animateFloatAsState(
+        targetValue = dragTiltTarget,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
+        label = "drag_velocity_tilt",
+    )
+    var settledDropCell by remember { mutableStateOf<String?>(null) }
 
     // 4-corner widget resize state
     var resizingWidgetId by remember { mutableStateOf<String?>(null) }
@@ -945,19 +1132,122 @@ private fun UnifiedHomeGrid(
     var previewSpanCols by remember { mutableIntStateOf(1) }
     var previewSpanRows by remember { mutableIntStateOf(1) }
 
-    val isDraggingAnything = draggingAppSlot >= 0 || draggingWidgetId != null || resizingWidgetId != null
+    fun resetLocalDrag() {
+        draggingAppSlot = -1
+        draggingAppKey = null
+        draggingWidgetId = null
+        dragOffset = Offset.Zero
+        dragTouchStartInItem = Offset.Zero
+        hoverCol = -1
+        hoverRow = -1
+        lastBouncedCol = -1
+        lastBouncedRow = -1
+        dragTiltTarget = 0f
+        localFolderMergeArmed = false
+        localHoverDock = false
+        localEdgeDir = 0
+        localEdgeCreatesPage = false
+        onLocalHoverDockChange(false)
+        onLocalEdgeStateChange(0, false)
+    }
+
+    // Spring bounce + light haptic tick on every new grid cell crossed while dragging
+    LaunchedEffect(draggingAppSlot, draggingWidgetId, hoverCol, hoverRow, localHoverDock) {
+        val draggingLocal = draggingAppSlot >= 0 || draggingWidgetId != null
+        if (!draggingLocal || localHoverDock || hoverCol !in 0 until cols || hoverRow !in 0 until totalRows) {
+            return@LaunchedEffect
+        }
+        if (lastBouncedCol == -1 && lastBouncedRow == -1) {
+            // Seed initial cell without extra bounce
+            lastBouncedCol = hoverCol
+            lastBouncedRow = hoverRow
+            return@LaunchedEffect
+        }
+        if (hoverCol != lastBouncedCol || hoverRow != lastBouncedRow) {
+            lastBouncedCol = hoverCol
+            lastBouncedRow = hoverRow
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            cellCrossBounce.snapTo(1.14f)
+            cellCrossBounce.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.46f, stiffness = 560f),
+            )
+        }
+    }
+
+    // Smoothly auto-clear the drop-settle bounce ring
+    LaunchedEffect(settledDropCell) {
+        if (settledDropCell != null) {
+            delay(360L)
+            settledDropCell = null
+        }
+    }
+
+    // Smoothly ease drag velocity tilt back toward neutral
+    LaunchedEffect(dragTiltTarget) {
+        if (dragTiltTarget != 0f) {
+            delay(75L)
+            dragTiltTarget = 0f
+        }
+    }
+
+    // Slide-and-hold folder creation/merge dwell (450 ms over another app or folder)
+    LaunchedEffect(draggingAppSlot, hoverCol, hoverRow, localHoverDock, localEdgeDir, page.appSlots) {
+        if (draggingAppSlot < 0 || localHoverDock || localEdgeDir != 0 || hoverCol !in 0 until cols || hoverRow !in 0 until totalRows) {
+            localFolderMergeArmed = false
+            return@LaunchedEffect
+        }
+        val targetSlot = CrescentItemKeys.colRowToSlot(hoverCol, hoverRow, cols)
+        val hasMergeTarget = targetSlot != draggingAppSlot &&
+            page.appSlots.containsKey(targetSlot) &&
+            !page.isCellOccupiedByWidget(hoverCol, hoverRow)
+        if (!hasMergeTarget) {
+            localFolderMergeArmed = false
+            return@LaunchedEffect
+        }
+        delay(450L)
+        localFolderMergeArmed = true
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    // Edge-drag dwell for local Home app/folder/widget: moves to adjacent page or creates a new page
+    LaunchedEffect(draggingAppKey, draggingWidgetId, localEdgeDir) {
+        val dir = localEdgeDir
+        val appKey = draggingAppKey
+        val widgetId = draggingWidgetId
+        if (dir == 0 || (appKey == null && widgetId == null)) return@LaunchedEffect
+        delay(550L)
+        if (localEdgeDir != dir) return@LaunchedEffect
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        when {
+            widgetId != null -> onMoveWidgetPage(widgetId, dir)
+            appKey != null -> onMoveAppToAdjacentPage(appKey, dir)
+        }
+        resetLocalDrag()
+    }
+
+    val isCrossDraggingHere = isActivePage && crossDrag.isActive
+    val isDraggingAnything = draggingAppSlot >= 0 || draggingWidgetId != null || resizingWidgetId != null || isCrossDraggingHere
     val visibleWidgets = remember(page.widgets, totalRows, cols) {
         page.widgets.filter { it.row + it.spanRows <= totalRows && it.col + it.spanCols <= cols }
     }
-    val visibleAppEntries = remember(page.appSlots, totalRows, cols, state.settings.showStockOsShortcut) {
+    val visibleAppEntries = remember(page.appSlots, totalRows, cols, state.settings.showStockOsShortcut, state.settings.folders) {
         page.appSlots.entries.filter { (slot, itemKey) ->
             val (c, r) = CrescentItemKeys.slotToColRow(slot, cols)
-            c < cols && r < totalRows && (itemKey != CrescentItemKeys.STOCK_OS || state.settings.showStockOsShortcut)
+            val folderId = CrescentItemKeys.folderIdFromKey(itemKey)
+            val validFolder = folderId == null || state.settings.folders.containsKey(folderId)
+            c < cols && r < totalRows && validFolder && (itemKey != CrescentItemKeys.STOCK_OS || state.settings.showStockOsShortcut)
         }
     }
 
     BoxWithConstraints(
-        modifier = modifier.testTag("home_draggable_grid_${page.id}"),
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                val bounds = coords.boundsInRoot()
+                gridRootBounds = bounds
+                if (isActivePage) crossDrag.homeGridBounds = bounds
+            }
+            .testTag("home_draggable_grid_${page.id}"),
     ) {
         val cellWidthDp = maxWidth / cols
         val cellHeightDp = maxHeight / totalRows
@@ -1048,10 +1338,58 @@ private fun UnifiedHomeGrid(
                     )
                 }
             }
-        } else if (isDraggingAnything && hoverCol >= 0 && hoverRow >= 0) {
+        } else if (isCrossDraggingHere && crossDrag.hoverCol >= 0 && crossDrag.hoverRow >= 0 && !crossDrag.isHoveringDock) {
+            val dCol = crossDrag.hoverCol.coerceIn(0, cols - 1)
+            val dRow = crossDrag.hoverRow.coerceIn(0, totalRows - 1)
+            val dSlot = CrescentItemKeys.colRowToSlot(dCol, dRow, cols)
+            val occupantKey = page.appSlots[dSlot]
+            val occupiedByWidget = page.isCellOccupiedByWidget(dCol, dRow)
+            val isFolderTarget = occupantKey != null && CrescentItemKeys.isFolderKey(occupantKey)
+            val mergeArmed = crossDrag.isFolderMergeArmed && !occupiedByWidget && occupantKey != null
+            val hlColor = when {
+                mergeArmed -> SolarAmber
+                occupiedByWidget -> Color(0xFFFF6B6B)
+                else -> RainBlue
+            }
+            Box(
+                modifier = Modifier
+                    .zIndex(if (mergeArmed) 16f else 1f)
+                    .offset(x = cellWidthDp * dCol, y = cellHeightDp * dRow)
+                    .size(width = cellWidthDp, height = cellHeightDp)
+                    .padding(if (mergeArmed) 1.dp else 3.dp)
+                    .clip(RoundedCornerShape(if (mergeArmed) 22.dp else 18.dp))
+                    .background(hlColor.copy(alpha = if (mergeArmed) 0.28f else 0.22f))
+                    .border(if (mergeArmed) 2.2.dp else 1.6.dp, hlColor, RoundedCornerShape(if (mergeArmed) 22.dp else 18.dp)),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                if (mergeArmed) {
+                    Row(
+                        modifier = Modifier
+                            .offset(y = (-14).dp)
+                            .clip(CircleShape)
+                            .background(Color(0xEE08142A))
+                            .border(1.dp, SolarAmber, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = SolarAmber, modifier = Modifier.size(12.dp))
+                        Text(
+                            text = if (isFolderTarget) "Add to Folder" else "Create Folder",
+                            style = MaterialTheme.typography.labelSmall.copy(color = SolarAmber, fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        } else if (isDraggingAnything && !localHoverDock && hoverCol >= 0 && hoverRow >= 0) {
             val activeWidget = draggingWidgetId?.let { id -> visibleWidgets.find { it.id == id } }
             val hlCols = activeWidget?.spanCols ?: 1
             val hlRows = activeWidget?.spanRows ?: 1
+            val targetSlot = CrescentItemKeys.colRowToSlot(hoverCol, hoverRow, cols)
+            val targetOccupantKey = page.appSlots[targetSlot]
+            val mergeArmed = activeWidget == null && localFolderMergeArmed && targetSlot != draggingAppSlot && targetOccupantKey != null && !page.isCellOccupiedByWidget(hoverCol, hoverRow)
+            val isFolderMerge = mergeArmed && (CrescentItemKeys.isFolderKey(targetOccupantKey) || CrescentItemKeys.isFolderKey(draggingAppKey ?: ""))
             val isValid = if (activeWidget != null) {
                 page.canPlaceWidget(
                     col = hoverCol,
@@ -1065,17 +1403,66 @@ private fun UnifiedHomeGrid(
             } else {
                 !page.isCellOccupiedByWidget(hoverCol, hoverRow)
             }
-            val hlColor = if (isValid) RainBlue else Color(0xFFFF6B6B)
+            val hlColor by animateColorAsState(
+                targetValue = when {
+                    mergeArmed -> SolarAmber
+                    isValid -> RainBlue
+                    else -> Color(0xFFFF6B6B)
+                },
+                animationSpec = CrescentMotion.fadeSpec(120),
+                label = "grid_drop_hl_color",
+            )
+            val animHlX by animateDpAsState(
+                targetValue = cellWidthDp * hoverCol,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+                label = "grid_drop_hl_x",
+            )
+            val animHlY by animateDpAsState(
+                targetValue = cellHeightDp * hoverRow,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+                label = "grid_drop_hl_y",
+            )
+            val mergeSwell by animateFloatAsState(
+                targetValue = if (mergeArmed) 1.07f else 1f,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 440f),
+                label = "grid_merge_swell",
+            )
+            val hlScale = cellCrossBounce.value * mergeSwell
             Box(
                 modifier = Modifier
-                    .zIndex(1f)
-                    .offset(x = cellWidthDp * hoverCol, y = cellHeightDp * hoverRow)
+                    .zIndex(if (mergeArmed) 16f else 1f)
+                    .offset(x = animHlX, y = animHlY)
                     .size(width = cellWidthDp * hlCols, height = cellHeightDp * hlRows)
-                    .padding(3.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(hlColor.copy(alpha = 0.24f))
-                    .border(1.6.dp, hlColor, RoundedCornerShape(18.dp)),
-            )
+                    .graphicsLayer {
+                        scaleX = hlScale
+                        scaleY = hlScale
+                    }
+                    .padding(if (mergeArmed) 1.dp else 3.dp)
+                    .clip(RoundedCornerShape(if (mergeArmed) 22.dp else 18.dp))
+                    .background(hlColor.copy(alpha = if (mergeArmed) 0.28f else 0.24f))
+                    .border(if (mergeArmed) 2.2.dp else 1.6.dp, hlColor, RoundedCornerShape(if (mergeArmed) 22.dp else 18.dp)),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                if (mergeArmed) {
+                    Row(
+                        modifier = Modifier
+                            .offset(y = (-16).dp)
+                            .clip(CircleShape)
+                            .background(Color(0xEE08142A))
+                            .border(1.dp, SolarAmber, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = SolarAmber, modifier = Modifier.size(12.dp))
+                        Text(
+                            text = if (isFolderMerge) "Add to Folder" else "Create Folder",
+                            style = MaterialTheme.typography.labelSmall.copy(color = SolarAmber, fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
 
         // Widgets living directly inside the unified 5×6 / 5×8 grid
@@ -1098,24 +1485,29 @@ private fun UnifiedHomeGrid(
                     cellHeightPx,
                 ) {
                     detectDragGesturesAfterLongPress(
-                        onDragStart = {
+                        onDragStart = { startOffset ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             draggingWidgetId = widget.id
                             draggingAppSlot = -1
+                            draggingAppKey = null
                             dragOffset = Offset.Zero
+                            dragTouchStartInItem = startOffset
                             hoverCol = widget.col
                             hoverRow = widget.row
+                            lastBouncedCol = widget.col
+                            lastBouncedRow = widget.row
+                            localFolderMergeArmed = false
+                            localHoverDock = false
+                            onLocalHoverDockChange(false)
                         },
                         onDragCancel = {
-                            draggingWidgetId = null
-                            dragOffset = Offset.Zero
-                            hoverCol = -1
-                            hoverRow = -1
+                            resetLocalDrag()
                         },
                         onDragEnd = {
                             val targetCol = hoverCol
                             val targetRow = hoverRow
                             val moved = targetCol != widget.col || targetRow != widget.row
-                            if (moved && latestPage.canPlaceWidget(
+                            if (localEdgeDir == 0 && moved && latestPage.canPlaceWidget(
                                     col = targetCol,
                                     row = targetRow,
                                     spanCols = widget.spanCols,
@@ -1125,22 +1517,37 @@ private fun UnifiedHomeGrid(
                                     ignoreWidgetId = widget.id,
                                 )
                             ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onMoveWidgetToGrid(widget.id, targetCol, targetRow)
                             }
-                            draggingWidgetId = null
-                            dragOffset = Offset.Zero
-                            hoverCol = -1
-                            hoverRow = -1
+                            resetLocalDrag()
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             dragOffset += dragAmount
+                            dragTiltTarget = (dragAmount.x * 0.22f).coerceIn(-3.5f, 3.5f)
                             val originX = widget.col * cellWidthPx
                             val originY = widget.row * cellHeightPx
                             val maxCol = (latestCols - widget.spanCols).coerceAtLeast(0)
                             val maxRow = (latestTotalRows - widget.spanRows).coerceAtLeast(0)
                             hoverCol = ((originX + dragOffset.x) / cellWidthPx).roundToInt().coerceIn(0, maxCol)
                             hoverRow = ((originY + dragOffset.y) / cellHeightPx).roundToInt().coerceIn(0, maxRow)
+
+                            val fingerRootX = gridRootBounds.left + originX + dragTouchStartInItem.x + dragOffset.x
+                            val rootW = latestRootWidth
+                            val pCount = latestPageCount
+                            val (nextEdgeDir, nextCreates) = when {
+                                rootW > 0f && fingerRootX < edgeZonePx && pageIndex > 0 -> -1 to false
+                                rootW > 0f && fingerRootX > rootW - edgeZonePx && pageIndex < pCount - 1 -> 1 to false
+                                rootW > 0f && fingerRootX > rootW - edgeZonePx && pageIndex == pCount - 1 && pCount < CrescentItemKeys.MAX_PAGES -> 1 to true
+                                else -> 0 to false
+                            }
+                            if (nextEdgeDir != localEdgeDir || nextCreates != localEdgeCreatesPage) {
+                                if (nextEdgeDir != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                localEdgeDir = nextEdgeDir
+                                localEdgeCreatesPage = nextCreates
+                                onLocalEdgeStateChange(nextEdgeDir, nextCreates)
+                            }
                         },
                     )
                 }
@@ -1192,9 +1599,11 @@ private fun UnifiedHomeGrid(
                     .size(width = animW, height = animH)
                     .padding(4.dp)
                     .graphicsLayer {
-                        scaleX = widgetScale
-                        scaleY = widgetScale
+                        val bounceFactor = if (isDragging) 1f + (cellCrossBounce.value - 1f) * 0.4f else 1f
+                        scaleX = widgetScale * bounceFactor
+                        scaleY = widgetScale * bounceFactor
                         alpha = widgetAlpha
+                        rotationZ = if (isDragging) smoothDragTilt else 0f
                     }
                     .then(dragModifier),
             )
@@ -1332,9 +1741,15 @@ private fun UnifiedHomeGrid(
             ).value
         } else 0f
 
-        // Apps living inside the exact same 5×6 / 5×8 grid
+        // Apps & Folders living inside the exact same 5×6 / 5×8 grid
         visibleAppEntries.forEach { (slot, itemKey) ->
-            val item = resolveCrescentItem(itemKey, state.installedApps) ?: return@forEach
+            val folderId = CrescentItemKeys.folderIdFromKey(itemKey)
+            val folder = folderId?.let { state.settings.folders[it] }
+            val resolvedItem = if (folder == null) resolveCrescentItem(itemKey, state.installedApps) else null
+            if (folder == null && resolvedItem == null) return@forEach
+            val displayLabel = folder?.name ?: resolvedItem?.label.orEmpty()
+            val isFolder = folder != null
+
             val (c, r) = CrescentItemKeys.slotToColRow(slot, cols)
             val isDragging = draggingAppSlot == slot
             val tx = if (isDragging) dragOffset.x else 0f
@@ -1345,68 +1760,171 @@ private fun UnifiedHomeGrid(
             val targetY = cellHeightDp * r
             val animAppX by animateDpAsState(targetValue = targetX, animationSpec = CrescentMotion.dpSpring(), label = "app_x_$itemKey")
             val animAppY by animateDpAsState(targetValue = targetY, animationSpec = CrescentMotion.dpSpring(), label = "app_y_$itemKey")
+            val isLandedPulse = crossDrag.landedPulseCell == "$pageIndex:$c:$r" || settledDropCell == "$pageIndex:$c:$r"
+            val isHoveredByOtherApp = draggingAppSlot >= 0 && !isDragging && !localHoverDock && hoverCol == c && hoverRow == r
+            val isMergeTargetHere = isHoveredByOtherApp && localFolderMergeArmed
+            val landedScale by animateFloatAsState(
+                targetValue = when {
+                    isLandedPulse -> 1.16f
+                    isMergeTargetHere -> 1.12f
+                    isHoveredByOtherApp -> 0.88f
+                    else -> 1f
+                },
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
+                label = "landed_pulse_scale_$itemKey",
+            )
             val dragScale by animateFloatAsState(
-                targetValue = if (isDragging) 1.14f else 1f,
-                animationSpec = CrescentMotion.snappySpring(),
+                targetValue = if (isDragging) 1.15f else landedScale,
+                animationSpec = spring(dampingRatio = 0.56f, stiffness = 500f),
                 label = "app_drag_scale_$itemKey",
             )
             val phaseSign = if ((c + r) % 2 == 0) 1f else -1f
 
             Box(
                 modifier = Modifier
-                    .zIndex(if (isDragging) 14f else 3f)
+                    .zIndex(if (isDragging) 14f else if (isLandedPulse || isMergeTargetHere) 10f else 3f)
                     .offset(
                         x = if (isDragging) targetX else animAppX,
                         y = if (isDragging) targetY else animAppY,
                     )
                     .offset { IntOffset(tx.roundToInt(), ty.roundToInt()) }
                     .size(width = cellWidthDp, height = cellHeightDp)
+                    .onGloballyPositioned { coords ->
+                        if (folderId != null) {
+                            crossDrag.recordFolderBounds(
+                                isDrawer = false,
+                                folderId = folderId,
+                                bounds = coords.boundsInRoot(),
+                            )
+                        }
+                    }
+                    .then(
+                        if (isLandedPulse) {
+                            Modifier
+                                .padding(2.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(RainBlue.copy(alpha = 0.24f))
+                                .border(2.dp, RainBlue.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+                        } else {
+                            Modifier
+                        }
+                    )
                     .crescentPressScale(interactionSource, pressedScale = 0.88f)
                     .graphicsLayer {
-                        scaleX = dragScale
-                        scaleY = dragScale
+                        val bounceFactor = if (isDragging) 1f + (cellCrossBounce.value - 1f) * 0.65f else 1f
+                        scaleX = dragScale * bounceFactor
+                        scaleY = dragScale * bounceFactor
                         alpha = if (isDragging) 0.92f else 1f
-                        rotationZ = if (isEditMode && !isDragging) wiggleAngle * phaseSign else 0f
+                        rotationZ = when {
+                            isDragging -> smoothDragTilt
+                            isEditMode -> wiggleAngle * phaseSign
+                            else -> 0f
+                        }
                     }
-                    .pointerInput(slot, totalRows, page.id, cellWidthPx, cellHeightPx) {
+                    .pointerInput(slot, itemKey, totalRows, page.id, cellWidthPx, cellHeightPx) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = {
+                            onDragStart = { startOffset ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 draggingAppSlot = slot
+                                draggingAppKey = itemKey
                                 draggingWidgetId = null
                                 dragOffset = Offset.Zero
+                                dragTouchStartInItem = startOffset
                                 hoverCol = c
                                 hoverRow = r
+                                lastBouncedCol = c
+                                lastBouncedRow = r
+                                dragTiltTarget = 0f
+                                localFolderMergeArmed = false
+                                localHoverDock = false
+                                localEdgeDir = 0
+                                localEdgeCreatesPage = false
+                                onLocalHoverDockChange(false)
+                                onLocalEdgeStateChange(0, false)
                             },
                             onDragCancel = {
-                                draggingAppSlot = -1
-                                dragOffset = Offset.Zero
-                                hoverCol = -1
-                                hoverRow = -1
+                                resetLocalDrag()
                             },
                             onDragEnd = {
                                 val dist = abs(dragOffset.x) + abs(dragOffset.y)
                                 val tCol = hoverCol
                                 val tRow = hoverRow
-                                if (dist < 24f) {
-                                    onItemLongPress(itemKey)
-                                } else if (tCol in 0 until latestCols && tRow in 0 until latestTotalRows) {
-                                    val targetSlot = CrescentItemKeys.colRowToSlot(tCol, tRow, latestCols)
-                                    if (targetSlot != slot && !latestPage.isCellOccupiedByWidget(tCol, tRow)) {
-                                        onMoveAppSlot(slot, targetSlot)
+                                val mergeNow = localFolderMergeArmed
+                                val dropOnDock = localHoverDock && !isFolder
+                                when {
+                                    dropOnDock -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onAddAppToDockDirect(itemKey)
+                                    }
+                                    dist < 24f -> {
+                                        if (folderId != null) onOpenFolder(folderId)
+                                        else onItemLongPress(itemKey)
+                                    }
+                                    localEdgeDir == 0 && tCol in 0 until latestCols && tRow in 0 until latestTotalRows -> {
+                                        val targetSlot = CrescentItemKeys.colRowToSlot(tCol, tRow, latestCols)
+                                        if (targetSlot != slot && !latestPage.isCellOccupiedByWidget(tCol, tRow)) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            settledDropCell = "$pageIndex:$tCol:$tRow"
+                                            if (mergeNow && latestPage.appSlots.containsKey(targetSlot)) {
+                                                onCreateOrMergeFolder(slot, targetSlot)
+                                            } else {
+                                                onMoveAppSlot(slot, targetSlot)
+                                            }
+                                        }
                                     }
                                 }
-                                draggingAppSlot = -1
-                                dragOffset = Offset.Zero
-                                hoverCol = -1
-                                hoverRow = -1
+                                resetLocalDrag()
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 dragOffset += dragAmount
+                                dragTiltTarget = (dragAmount.x * 0.36f).coerceIn(-6.5f, 6.5f)
                                 val curX = c * cellWidthPx + cellWidthPx / 2f + dragOffset.x
                                 val curY = r * cellHeightPx + cellHeightPx / 2f + dragOffset.y
-                                hoverCol = (curX / cellWidthPx).toInt().coerceIn(0, latestCols - 1)
-                                hoverRow = (curY / cellHeightPx).toInt().coerceIn(0, latestTotalRows - 1)
+                                val fingerRootX = gridRootBounds.left + c * cellWidthPx + dragTouchStartInItem.x + dragOffset.x
+                                val fingerRootY = gridRootBounds.top + r * cellHeightPx + dragTouchStartInItem.y + dragOffset.y
+                                val dock = latestDockBounds
+                                val dockHit = !isFolder && dock != Rect.Zero &&
+                                    fingerRootX in (dock.left - 16f)..(dock.right + 16f) &&
+                                    fingerRootY in (dock.top - 24f)..(dock.bottom + 24f)
+                                if (dockHit != localHoverDock) {
+                                    localHoverDock = dockHit
+                                    onLocalHoverDockChange(dockHit)
+                                    if (dockHit) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+
+                                if (dockHit) {
+                                    hoverCol = -1
+                                    hoverRow = -1
+                                    localFolderMergeArmed = false
+                                    if (localEdgeDir != 0) {
+                                        localEdgeDir = 0
+                                        localEdgeCreatesPage = false
+                                        onLocalEdgeStateChange(0, false)
+                                    }
+                                } else {
+                                    val nextCol = (curX / cellWidthPx).toInt().coerceIn(0, latestCols - 1)
+                                    val nextRow = (curY / cellHeightPx).toInt().coerceIn(0, latestTotalRows - 1)
+                                    if (nextCol != hoverCol || nextRow != hoverRow) {
+                                        hoverCol = nextCol
+                                        hoverRow = nextRow
+                                        localFolderMergeArmed = false
+                                    }
+                                    val rootW = latestRootWidth
+                                    val pCount = latestPageCount
+                                    val (nextEdgeDir, nextCreates) = when {
+                                        rootW > 0f && fingerRootX < edgeZonePx && pageIndex > 0 -> -1 to false
+                                        rootW > 0f && fingerRootX > rootW - edgeZonePx && pageIndex < pCount - 1 -> 1 to false
+                                        rootW > 0f && fingerRootX > rootW - edgeZonePx && pageIndex == pCount - 1 && pCount < CrescentItemKeys.MAX_PAGES -> 1 to true
+                                        else -> 0 to false
+                                    }
+                                    if (nextEdgeDir != localEdgeDir || nextCreates != localEdgeCreatesPage) {
+                                        if (nextEdgeDir != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        localEdgeDir = nextEdgeDir
+                                        localEdgeCreatesPage = nextCreates
+                                        onLocalEdgeStateChange(nextEdgeDir, nextCreates)
+                                    }
+                                }
                             },
                         )
                     }
@@ -1415,11 +1933,16 @@ private fun UnifiedHomeGrid(
                         interactionSource = interactionSource,
                         indication = null,
                     ) {
-                        if (isEditMode) onItemLongPress(itemKey)
-                        else onLaunchItem(itemKey)
+                        if (folderId != null) {
+                            onOpenFolder(folderId)
+                        } else if (isEditMode) {
+                            onItemLongPress(itemKey)
+                        } else {
+                            onLaunchItem(itemKey)
+                        }
                     }
                     .padding(horizontal = 2.dp, vertical = 2.dp)
-                    .testTag("home_app_${item.key}"),
+                    .testTag(if (isFolder) "home_folder_${folderId}" else "home_app_${itemKey}"),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -1427,9 +1950,18 @@ private fun UnifiedHomeGrid(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Box(contentAlignment = Alignment.TopEnd) {
-                        CrescentItemIcon(item = item, size = iconSizeDp, cornerRadius = 13.dp)
+                        if (folder != null) {
+                            CrescentFolderIcon(
+                                folder = folder,
+                                installedApps = state.installedApps,
+                                size = iconSizeDp,
+                                cornerRadius = 15.dp,
+                            )
+                        } else if (resolvedItem != null) {
+                            CrescentItemIcon(item = resolvedItem, size = iconSizeDp, cornerRadius = 13.dp)
+                        }
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = isEditMode,
+                            visible = isEditMode && !isFolder,
                             enter = fadeIn(CrescentMotion.fadeSpec(160)) + scaleIn(initialScale = 0.4f, animationSpec = CrescentMotion.snappySpring()),
                             exit = fadeOut(CrescentMotion.fadeSpec(120)) + scaleOut(targetScale = 0.4f, animationSpec = CrescentMotion.fadeSpec(120)),
                         ) {
@@ -1443,7 +1975,7 @@ private fun UnifiedHomeGrid(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Edit ${item.label}",
+                                    contentDescription = "Edit $displayLabel",
                                     tint = OnSkyPrimary,
                                     modifier = Modifier.size(10.dp),
                                 )
@@ -1452,7 +1984,7 @@ private fun UnifiedHomeGrid(
                     }
                     if (state.settings.showHomeLabels) {
                         Text(
-                            text = item.label,
+                            text = displayLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = OnSkyPrimary,
                                 fontSize = 10.sp,

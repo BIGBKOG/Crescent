@@ -12,6 +12,7 @@ object CrescentItemKeys {
     const val SETTINGS = "builtin:settings"
     const val STOCK_OS = "builtin:stock_os"
     const val PKG_PREFIX = "pkg:"
+    const val FOLDER_PREFIX = "folder:"
 
     val DEFAULT_DOCK_KEYS = listOf(APPS, SHADE, SETTINGS, STOCK_OS)
     const val MAX_DOCK_ITEMS = 5
@@ -25,10 +26,16 @@ object CrescentItemKeys {
     const val MAX_GRID_ROWS = 10
     const val MAX_CELLS_PER_PAGE = MAX_GRID_COLS * MAX_GRID_ROWS // 60 slots max (6x10)
     const val MAX_PAGES = 8
+    const val MAX_FOLDER_ITEMS = 24
 
     fun forPackage(packageName: String): String = "$PKG_PREFIX$packageName"
     fun packageFromKey(key: String): String? =
         key.removePrefix(PKG_PREFIX).takeIf { key.startsWith(PKG_PREFIX) && it.isNotBlank() }
+
+    fun forFolder(folderId: String): String = "$FOLDER_PREFIX$folderId"
+    fun folderIdFromKey(key: String): String? =
+        key.removePrefix(FOLDER_PREFIX).takeIf { key.startsWith(FOLDER_PREFIX) && it.isNotBlank() }
+    fun isFolderKey(key: String): Boolean = key.startsWith(FOLDER_PREFIX)
 
     fun slotToColRow(slot: Int, cols: Int = GRID_COLUMNS): Pair<Int, Int> {
         val safeCols = cols.coerceAtLeast(1)
@@ -96,6 +103,13 @@ data class HomeWidgetData(
         return xOverlap && yOverlap
     }
 }
+
+@Immutable
+data class HomeFolderData(
+    val id: String,
+    val name: String = "Folder",
+    val itemKeys: List<String> = emptyList(),
+)
 
 @Immutable
 data class HomePageData(
@@ -182,12 +196,25 @@ data class CrescentSettings(
     val drawerIconDp: Float = 56f,
     val hasCompletedTour: Boolean = false,
     val pages: List<HomePageData> = listOf(HomePageData(id = "page_1")),
+    val folders: Map<String, HomeFolderData> = emptyMap(),
+    val drawerFolders: Map<String, HomeFolderData> = emptyMap(),
     val dockKeys: List<String> = CrescentItemKeys.DEFAULT_DOCK_KEYS,
     val noteWidgetText: String = "",
 ) {
-    /** Flattened keys placed on any home page (keeps App Drawer badges synced). */
+    /** Flattened keys placed on any home page including inside folders (keeps App Drawer badges synced). */
     val homeScreenKeys: Set<String>
-        get() = pages.flatMap { it.appSlots.values }.toSet()
+        get() = buildSet {
+            pages.forEach { page ->
+                page.appSlots.values.forEach { key ->
+                    val fId = CrescentItemKeys.folderIdFromKey(key)
+                    if (fId != null) {
+                        folders[fId]?.itemKeys?.let(::addAll)
+                    } else {
+                        add(key)
+                    }
+                }
+            }
+        }
 }
 
 @Immutable
@@ -222,6 +249,8 @@ data class CrescentUiState(
     val appSearchQuery: String = "",
     val isDrawerEditMode: Boolean = false,
     val selectedActionItemKey: String? = null,
+    val openFolderId: String? = null,
+    val openFolderIsDrawer: Boolean = false,
     val isDefaultHomeLauncher: Boolean = false,
     val brightnessFraction: Float = 0.72f,
     val mediaVolumeFraction: Float = 0.5f,

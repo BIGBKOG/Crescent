@@ -44,8 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.CertaintyFilter
 import com.example.model.CityWeatherBundle
 import com.example.model.DayChartMetric
+import com.example.model.EnsembleModelSource
 import com.example.model.SpeedUnit
 import com.example.model.TempUnit
 import com.example.model.WeatherMetricType
@@ -55,6 +57,7 @@ import com.example.model.formatSpeed
 import com.example.model.formatTemp
 import com.example.model.formatVisibility
 import com.example.model.windCompassLabel
+import com.example.ui.components.ForecastOutlookDetailContent
 import com.example.ui.components.MoonDiscCanvas
 import com.example.ui.components.SpectrumProgressBar
 import com.example.ui.components.WeatherCardHeader
@@ -78,6 +81,11 @@ fun WeatherMetricDetailSheet(
     metricType: WeatherMetricType,
     tempUnit: TempUnit,
     speedUnit: SpeedUnit,
+    selectedEnsembleModel: EnsembleModelSource = EnsembleModelSource.GFS,
+    isLoadingEnsembleModel: Boolean = false,
+    selectedCertaintyFilter: CertaintyFilter = CertaintyFilter.ALL,
+    onSelectEnsembleModel: (EnsembleModelSource) -> Unit = {},
+    onSelectCertaintyFilter: (CertaintyFilter) -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -143,6 +151,19 @@ fun WeatherMetricDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     when (metricType) {
+                        WeatherMetricType.FORECAST_OUTLOOK -> {
+                            ForecastOutlookDetailContent(
+                                bundle = bundle,
+                                tempUnit = tempUnit,
+                                speedUnit = speedUnit,
+                                selectedModel = selectedEnsembleModel,
+                                isLoadingModel = isLoadingEnsembleModel,
+                                selectedFilter = selectedCertaintyFilter,
+                                onSelectModel = onSelectEnsembleModel,
+                                onSelectFilter = onSelectCertaintyFilter,
+                            )
+                        }
+
                         WeatherMetricType.AIR_QUALITY -> {
                             val aqi = bundle.airQuality
                             if (aqi != null) {
